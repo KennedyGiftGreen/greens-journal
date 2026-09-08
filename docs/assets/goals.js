@@ -1,6 +1,21 @@
 (() => {
   const GOALS_VIEW = "goals";
   const today = () => new Date().toISOString().slice(0, 10);
+  const tradingDaysBetween = (startDate, endDate) => {
+    const start = new Date(`${startDate}T00:00:00Z`);
+    const end = new Date(`${endDate}T00:00:00Z`);
+    const totalDays = Math.floor((end.getTime() - start.getTime()) / 86400000);
+    if (!Number.isFinite(totalDays) || totalDays <= 0) return 0;
+
+    const fullWeeks = Math.floor(totalDays / 7);
+    let tradingDays = fullWeeks * 5;
+    const remainingDays = totalDays % 7;
+    for (let offset = 1; offset <= remainingDays; offset += 1) {
+      const weekday = (start.getUTCDay() + offset) % 7;
+      if (weekday !== 0 && weekday !== 6) tradingDays += 1;
+    }
+    return tradingDays;
+  };
   const money = (value) => new Intl.NumberFormat("en-US", {
     style: "currency",
     currency: "USD",
@@ -122,7 +137,7 @@
     const targetTime = goal.target_date ? new Date(`${goal.target_date}T00:00:00Z`).getTime() : null;
     const startTime = new Date(`${goal.start_date || goal.created_at?.slice(0, 10) || today()}T00:00:00Z`).getTime();
     const nowTime = new Date(`${today()}T00:00:00Z`).getTime();
-    const daysLeft = targetTime === null ? null : Math.max(0, Math.ceil((targetTime - nowTime) / 86400000));
+    const daysLeft = targetTime === null ? null : tradingDaysBetween(today(), goal.target_date);
     let status = "In progress";
     let statusClass = "active";
     if (current >= target && target > 0) {
@@ -197,8 +212,8 @@
       <div class="goal-details">
         <span><small>Started</small><strong>${dateLabel(goal.start_date)}</strong></span>
         <span><small>Deadline</small><strong>${dateLabel(goal.target_date)}</strong></span>
-        <span><small>${progress.daysLeft === null ? "Pace" : "Time left"}</small><strong>${progress.daysLeft === null ? "No deadline" : `${progress.daysLeft} day${progress.daysLeft === 1 ? "" : "s"}`}</strong></span>
-        <span><small>Needed pace</small><strong>${pace === null ? "—" : `${money(pace)}/day`}</strong></span>
+        <span><small>${progress.daysLeft === null ? "Pace" : "Trading days left"}</small><strong>${progress.daysLeft === null ? "No deadline" : `${progress.daysLeft} trading day${progress.daysLeft === 1 ? "" : "s"}`}</strong></span>
+        <span><small>Needed pace</small><strong>${pace === null ? "—" : `${money(pace)}/trading day`}</strong></span>
       </div>
       <footer><button class="goal-edit" data-edit-goal="${goal.id}" type="button">Edit goal</button><button class="premium-delete goal-delete" data-delete-goal="${goal.id}" aria-label="Delete goal" title="Delete" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.75 7.25h14.5M9 7.25V4.8h6v2.45M7 7.25l.7 12h8.6l.7-12M10 10.75v5M14 10.75v5"/></svg></button></footer>
     </article>`;

@@ -499,12 +499,34 @@ html[data-theme="dark"] .modal-backdrop {
   }
 
   .sidebar nav {
+    display: grid;
+    gap: 0;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    justify-content: initial;
     margin-top: 0;
+    width: 100%;
+  }
+
+  .sidebar nav button {
+    align-items: center;
+    display: flex;
+    gap: 0;
+    height: 45px;
+    justify-content: center;
+    justify-self: center;
+    max-width: 48px;
+    padding: 0;
+    width: 100%;
+  }
+
+  .sidebar nav .mobile-signout {
+    display: flex;
   }
 
   .sidebar nav button > span {
     background: transparent;
     border-color: transparent;
+    flex: 0 0 32px;
     height: 32px;
     width: 32px;
   }
