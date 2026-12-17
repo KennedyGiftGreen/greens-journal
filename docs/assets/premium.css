@@ -828,3 +828,8 @@ html[data-theme="dark"] .ta-card { background: #0f1915; }
 .analysis-chart-grid .gj-an-shot img { border: 0 !important; border-radius: 0 !important; height: 100% !important; object-fit: cover; width: 100% !important; }
 .analysis-chart-grid .gj-an-shot > span { display: none !important; }
 @media (max-width: 640px) { .analysis-chart-grid .gj-an-shot { height: 92px !important; width: calc(50% - 5px) !important; } }
+
+/* Dollars only: hide the empty R multiple column in the Trade log */
+.trade-table-head > :nth-child(4), .trade-table-row > :nth-child(4) { display: none !important; }
+@media (min-width: 1121px) { .trade-table-head, .trade-table-row { grid-template-columns: .75fr 1.45fr .7fr .8fr .85fr 110px; } }
+@media (max-width: 1120px) and (min-width: 861px) { .trade-table-head, .trade-table-row { grid-template-columns: .75fr 1.3fr .7fr .8fr .8fr 95px; } }

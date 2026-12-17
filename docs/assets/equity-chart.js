@@ -369,6 +369,8 @@
 
   let queued = false;
   function sync() {
+    // React can reuse the Analytics grid element for another page; drop a card left behind there.
+    document.querySelectorAll(".gj-equity-card").forEach((c) => { if (!c.parentElement?.matches(".analytics-grid")) c.remove(); });
     const open = !!document.querySelector(".trade-modal, .capital-modal, [role=dialog]");
     if (modalOpen && !open) setTimeout(() => load(true), 700);
     modalOpen = open;

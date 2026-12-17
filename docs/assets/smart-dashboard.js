@@ -83,7 +83,7 @@
   }
 
   function shownMonth() {
-    const h = [...document.querySelectorAll(".calendar-toolbar h2, .analytics-toolbar h2")].map((e) => e.textContent.trim()).find((t) => /^[A-Z][a-z]+ \d{4}$/.test(t)) || "";
+    const h = [...document.querySelectorAll(".calendar-toolbar h2, .analytics-toolbar h2, .log-toolbar h2")].map((e) => e.textContent.trim()).find((t) => /^[A-Z][a-z]+ \d{4}$/.test(t)) || "";
     const [name, year] = h.split(" ");
     const m = MONTHS.indexOf(name);
     return m < 0 ? null : { y: Number(year), m };
