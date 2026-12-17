@@ -22,6 +22,7 @@
     { name: "daily_analyses", label: "Daily analyses" },
     { name: "trade_charts", label: "Trade screenshots", bucket: "trade-charts" },
     { name: "analysis_charts", label: "Analysis screenshots", bucket: "analysis-charts" },
+    { name: "weekly_reviews", label: "Weekly reviews", optional: true },
   ];
 
   const client = () => window.greensJournalSupabase;
@@ -87,7 +88,8 @@
     const data = {};
     for (const t of TABLES) {
       setProgress(`Reading ${t.label.toLowerCase()}…`);
-      data[t.name] = await fetchAll(t.name);
+      try { data[t.name] = await fetchAll(t.name); }
+      catch (error) { if (t.optional) data[t.name] = []; else throw error; }
     }
     return data;
   }
@@ -354,7 +356,10 @@
         }
 
         setProgress(`Restoring ${t.label.toLowerCase()}…`);
-        const existing = new Set((await fetchAll(t.name)).map((r) => String(r.id)));
+        let existingRows;
+        try { existingRows = await fetchAll(t.name); }
+        catch (error) { problems.push(`${t.label}: ${t.optional ? "turn this feature on first, then restore again" : error.message}`); continue; }
+        const existing = new Set(existingRows.map((r) => String(r.id)));
         const toAdd = rows.filter((r) => r.id === undefined || !existing.has(String(r.id)));
         for (let i = 0; i < toAdd.length; i += 200) {
           const chunk = toAdd.slice(i, i + 200);
