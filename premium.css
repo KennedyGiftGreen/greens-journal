@@ -730,3 +730,89 @@ button.wm-tile:hover { box-shadow: 0 10px 22px -12px rgba(12, 21, 18, .45); tran
 .wr-zoom .wr-zoom-pct { color: #9fb7ad; font-variant-numeric: tabular-nums; min-width: 52px; }
 @media (max-width: 640px) { .wr-zoom [data-z="actual"], .wr-zoom [data-z="pct"] { display: none; } .wr-lb-stage { margin: 0 4px; } }
 .wr-lb-nav { background: rgba(8, 14, 12, .62) !important; border: 1px solid rgba(255, 255, 255, .18) !important; backdrop-filter: blur(4px); box-shadow: 0 6px 18px rgba(0, 0, 0, .35); } .wr-lb-nav:hover { background: rgba(16, 185, 129, .75) !important; }
+
+/* ---------- Trade assistant: risk, size, checklist (trade-assist.js) ---------- */
+.ta-panel { background: linear-gradient(135deg, color-mix(in srgb, var(--green) 6%, var(--card)), var(--card)); border: 1px solid color-mix(in srgb, var(--green) 25%, transparent) !important; border-radius: 16px; margin: 6px 0 14px; padding: 14px 16px !important; }
+html[data-theme="dark"] .ta-panel { background: linear-gradient(135deg, rgba(16, 185, 129, .09), rgba(16, 185, 129, .02)); }
+.ta-head { align-items: center; display: flex; justify-content: space-between; margin-bottom: 10px; }
+.ta-head p { color: var(--green); font-size: 9.5px; font-weight: 800; letter-spacing: .16em; margin: 0; }
+.ta-head h3 { font-size: 15px; margin: 2px 0 0; }
+.ta-settings-btn { background: var(--card); border: 1px solid var(--line); border-radius: 9px; color: var(--ink); cursor: pointer; font: inherit; font-size: 12px; font-weight: 700; padding: 6px 11px; }
+.ta-grid { display: grid; gap: 12px; grid-template-columns: 1fr 1fr; }
+.ta-card { background: var(--card); border: 1px solid var(--p-hair); border-radius: 12px; padding: 12px; }
+html[data-theme="dark"] .ta-card { background: #0f1915; }
+.ta-card h4 { align-items: baseline; display: flex; font-size: 13px; gap: 8px; justify-content: space-between; margin: 0 0 10px; }
+.ta-card h4 small { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.ta-calc { display: grid; gap: 8px; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.ta-calc label { color: var(--muted); display: grid; font-size: 10.5px; font-weight: 700; gap: 4px; }
+.ta-calc input { background: color-mix(in srgb, var(--bg) 60%, var(--card)); border: 1px solid var(--line); border-radius: 9px; box-sizing: border-box; color: var(--ink); font: inherit; font-size: 13px; font-weight: 650; padding: 8px 9px; width: 100%; }
+.ta-calc input:focus { border-color: var(--green); outline: none; }
+.ta-size { align-items: center; background: color-mix(in srgb, var(--bg) 55%, var(--card)); border-radius: 10px; display: flex; font-size: 12px; gap: 10px; justify-content: space-between; margin-top: 10px; min-height: 40px; padding: 8px 10px; }
+.ta-size > div { display: flex; flex-direction: column; }
+.ta-size span { color: var(--muted); font-size: 11px; }
+.ta-size strong { font-size: 18px; letter-spacing: -.02em; }
+.ta-size small { color: var(--muted); font-size: 10.5px; }
+.ta-use { background: var(--p-emerald); border: 0; border-radius: 9px; box-shadow: 0 6px 14px -6px rgba(5, 150, 105, .6); color: #fff; cursor: pointer; font: inherit; font-size: 12px; font-weight: 700; padding: 7px 12px; white-space: nowrap; }
+.ta-use:disabled { opacity: .6; }
+.ta-chip { background: color-mix(in srgb, var(--green) 10%, var(--card)); border: 1px dashed var(--green); border-radius: 999px; color: var(--green); cursor: pointer; font: inherit; font-size: 11.5px; font-weight: 700; margin-top: 8px; padding: 4px 10px; }
+.ta-r-note { color: var(--green); display: block; font-size: 11px; font-weight: 600; margin-top: 6px; min-height: 13px; }
+.ta-muted { color: var(--muted); font-size: 11.5px; }
+.ta-warn { color: #b45309; font-size: 11.5px; font-weight: 600; }
+.ta-ok { color: var(--green); font-size: 12px; font-weight: 600; }
+.ta-check ul { display: grid; gap: 4px; list-style: none; margin: 0; padding: 0; }
+.ta-check li label { align-items: flex-start; border-radius: 8px; cursor: pointer; display: flex; font-size: 12.5px; gap: 9px; padding: 5px 6px; }
+.ta-check li label:hover { background: color-mix(in srgb, var(--green) 6%, transparent); }
+.ta-check input[type="checkbox"] { accent-color: #059669; flex: 0 0 auto; height: 16px; margin: 1px 0 0; width: 16px; }
+.ta-check-foot { align-items: center; border-top: 1px solid var(--p-hair); display: flex; gap: 8px; justify-content: space-between; margin-top: 8px; padding-top: 8px; }
+.ta-verdict { color: var(--muted); font-size: 11.5px; font-weight: 600; }
+.ta-check.all .ta-verdict { color: var(--green); }
+.ta-check:not(.all) .ta-verdict:not(:empty) { color: var(--muted); }
+.ta-link { background: none; border: 0; color: var(--green); cursor: pointer; font: inherit; font-size: 12px; font-weight: 700; padding: 0; white-space: nowrap; }
+.ta-setup { background: color-mix(in srgb, #f59e0b 9%, var(--card)); border: 1px solid color-mix(in srgb, #f59e0b 35%, transparent); border-radius: 10px; font-size: 11.5px; line-height: 1.5; margin-top: 8px; padding: 8px 10px; }
+.ta-flash { animation: ta-flash .9s ease; }
+@keyframes ta-flash { 0%, 100% { box-shadow: none; } 30% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--green) 35%, transparent); } }
+.ta-dialog { max-width: 620px; }
+.ta-two { grid-template-columns: 1fr 1fr; }
+.ta-sub { font-size: 13px; margin: 16px 0 4px; }
+.ta-pp { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); margin-top: 6px; }
+.ta-pp label { display: grid; font-size: 12px; font-weight: 700; gap: 4px; }
+.ta-rules { display: grid; gap: 6px; list-style: none; margin: 8px 0; padding: 0; }
+.ta-rules li { align-items: center; display: grid; gap: 6px; grid-template-columns: 22px 1fr auto auto; }
+.ta-rules li > span { color: var(--muted); font-size: 11px; font-weight: 800; text-align: center; }
+.ta-rules input { background: color-mix(in srgb, var(--bg) 60%, var(--card)); border: 1px solid var(--line); border-radius: 9px; color: var(--ink); font: inherit; font-size: 13px; padding: 8px 10px; }
+.ta-rules button { background: var(--card); border: 1px solid var(--line); border-radius: 8px; color: var(--muted); cursor: pointer; font-size: 13px; height: 32px; width: 32px; }
+.ta-rules button:disabled { opacity: .35; }
+.ta-backfill > div { display: flex; flex-direction: column; }
+.ta-backfill { align-items: center; background: color-mix(in srgb, var(--bg) 60%, var(--card)); border-radius: 12px; display: flex; gap: 12px; justify-content: space-between; margin-top: 14px; padding: 12px; }
+.ta-backfill:empty { display: none; }
+.ta-backfill strong { font-size: 12.5px; }
+.ta-backfill small { color: var(--muted); font-size: 11px; margin-top: 2px; }
+@media (max-width: 760px) { .ta-grid { grid-template-columns: 1fr; } .ta-calc { grid-template-columns: repeat(2, minmax(0, 1fr)); } .ta-two { grid-template-columns: 1fr; } }
+
+/* ---------- Checklist insights card (checklist-insights.js) ---------- */
+.gj-checklist-card { grid-column: 1 / -1; padding: 20px 22px !important; }
+.ci-head { align-items: flex-end; display: flex; justify-content: space-between; margin-bottom: 14px; }
+.ci-head p { color: var(--green); font-size: 10px; font-weight: 700; letter-spacing: .16em; margin: 0; }
+.ci-head h2 { font-size: 19px; letter-spacing: -.02em; margin: 3px 0 0; }
+.ci-head small, .ci-empty { color: var(--muted); font-size: 12px; }
+.ci-compare { display: grid; gap: 12px; grid-template-columns: 1fr 1fr; }
+.ci-col { border: 1px solid var(--p-hair); border-radius: 14px; padding: 14px 16px; }
+.ci-col.ok { background: color-mix(in srgb, var(--green) 6%, var(--card)); border-color: color-mix(in srgb, var(--green) 25%, transparent); }
+.ci-col.bad { background: color-mix(in srgb, var(--red) 5%, var(--card)); border-color: color-mix(in srgb, var(--red) 22%, transparent); }
+.ci-col > span { font-size: 12px; font-weight: 700; }
+.ci-col > strong { display: block; font-size: 26px; font-variant-numeric: tabular-nums; letter-spacing: -.04em; margin: 4px 0 8px; }
+.ci-col dl { display: grid; gap: 6px; grid-template-columns: repeat(4, 1fr); margin: 0; }
+.ci-col dt { color: var(--muted); font-size: 10.5px; font-weight: 600; }
+.ci-col dd { font-size: 13.5px; font-variant-numeric: tabular-nums; font-weight: 700; margin: 0; }
+.gj-checklist-card .up { color: var(--green); } .gj-checklist-card .down { color: var(--red); }
+.ci-verdict { background: color-mix(in srgb, var(--bg) 60%, var(--card)); border-radius: 10px; font-size: 13px; margin: 12px 0 0; padding: 10px 12px; }
+.ci-sub { font-size: 13px; margin: 18px 0 8px; }
+.ci-rules { display: grid; gap: 6px; list-style: none; margin: 0; padding: 0; }
+.ci-rules li { align-items: center; border-bottom: 1px solid var(--p-hair); display: grid; gap: 12px; grid-template-columns: minmax(0, 1.4fr) minmax(80px, 1fr) auto; padding: 8px 0; }
+.ci-rules strong { display: block; font-size: 13px; }
+.ci-rules small { color: var(--muted); font-size: 11px; }
+.ci-bar { background: color-mix(in srgb, var(--line) 50%, transparent); border-radius: 99px; height: 8px; overflow: hidden; }
+.ci-bar i { background: var(--muted); border-radius: inherit; display: block; height: 100%; }
+.ci-bar i.down { background: var(--red); } .ci-bar i.up { background: var(--green); }
+.ci-rules b { font-size: 13px; font-variant-numeric: tabular-nums; min-width: 90px; text-align: right; }
+@media (max-width: 760px) { .ci-compare { grid-template-columns: 1fr; } .ci-col dl { grid-template-columns: repeat(2, 1fr); } .ci-rules li { grid-template-columns: 1fr auto; } .ci-bar { display: none; } }

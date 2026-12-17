@@ -23,6 +23,7 @@
     { name: "trade_charts", label: "Trade screenshots", bucket: "trade-charts" },
     { name: "analysis_charts", label: "Analysis screenshots", bucket: "analysis-charts" },
     { name: "weekly_reviews", label: "Weekly reviews", optional: true },
+    { name: "trade_checklists", label: "Checklist ticks", optional: true },
   ];
 
   const client = () => window.greensJournalSupabase;
@@ -202,7 +203,7 @@
     try {
       const { data } = await client().auth.getSession();
       const m = data?.session?.user?.user_metadata || {};
-      return { gj_limits: m.gj_limits || null, gj_focus: m.gj_focus || {} };
+      return { gj_limits: m.gj_limits || null, gj_focus: m.gj_focus || {}, gj_risk: m.gj_risk || null, gj_checklist: m.gj_checklist || null };
     } catch { return {}; }
   }
   function buildPayload(data, userId, settings = {}) {
@@ -381,6 +382,8 @@
           const cur = await accountSettings();
           const merged = { gj_focus: { ...(payload.settings.gj_focus || {}), ...(cur.gj_focus || {}) } };
           if (!cur.gj_limits && payload.settings.gj_limits) merged.gj_limits = payload.settings.gj_limits;
+          if (!cur.gj_risk && payload.settings.gj_risk) merged.gj_risk = payload.settings.gj_risk;
+          if (!cur.gj_checklist && payload.settings.gj_checklist) merged.gj_checklist = payload.settings.gj_checklist;
           const { error } = await client().auth.updateUser({ data: merged });
           if (error) problems.push(`Settings: ${error.message}`);
         } catch (e) { problems.push(`Settings: ${e.message}`); }
