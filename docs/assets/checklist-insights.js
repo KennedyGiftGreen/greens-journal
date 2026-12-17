@@ -18,7 +18,7 @@
       const ck = await client().from("trade_checklists").select("trade_id,checks").limit(10000);
       if (ck.error) { data = { missing: true }; return; }
       const ids = (ck.data || []).map((c) => c.trade_id);
-      const tr = ids.length ? await client().from("trades").select("id,pnl,fees,r_multiple").in("id", ids) : { data: [] };
+      const tr = ids.length ? await client().from("trades").select("id,pnl,fees").in("id", ids) : { data: [] };
       const byId = new Map((tr.data || []).map((t) => [String(t.id), t]));
       const rows = (ck.data || []).map((c) => ({ checks: c.checks || {}, t: byId.get(String(c.trade_id)) })).filter((r) => r.t);
       data = { rows };
@@ -28,8 +28,7 @@
 
   function group(list) {
     const n = list.length, p = list.reduce((a, r) => a + net(r.t), 0), w = list.filter((r) => net(r.t) > 0).length;
-    const rs = list.map((r) => Number(r.t.r_multiple)).filter((x) => Number.isFinite(x) && x !== 0);
-    return { n, p, avg: n ? p / n : 0, wr: n ? (w / n) * 100 : 0, avgR: rs.length ? rs.reduce((a, x) => a + x, 0) / rs.length : null };
+    return { n, p, avg: n ? p / n : 0, wr: n ? (w / n) * 100 : 0 };
   }
 
   function html() {
@@ -46,7 +45,7 @@
       return { rule, skipped: skipped.length, asked, g: group(skipped) };
     }).sort((a, b) => a.g.p - b.g.p);
     const col = (title, g, cls) => `<div class="ci-col ${cls}"><span>${title}</span><strong class="${tone(g.p)}">${esc(money(g.p))}</strong>
-      <dl><div><dt>Trades</dt><dd>${g.n}</dd></div><div><dt>Win rate</dt><dd>${g.n ? `${g.wr.toFixed(0)}%` : "—"}</dd></div><div><dt>Avg / trade</dt><dd class="${tone(g.avg)}">${g.n ? esc(money(g.avg)) : "—"}</dd></div><div><dt>Avg R</dt><dd>${g.avgR === null ? "—" : `${g.avgR.toFixed(2)}R`}</dd></div></dl></div>`;
+      <dl><div><dt>Trades</dt><dd>${g.n}</dd></div><div><dt>Win rate</dt><dd>${g.n ? `${g.wr.toFixed(0)}%` : "—"}</dd></div><div><dt>Avg / trade</dt><dd class="${tone(g.avg)}">${g.n ? esc(money(g.avg)) : "—"}</dd></div></dl></div>`;
     const maxLoss = Math.max(1, ...per.map((x) => Math.abs(x.g.p)));
     return `<div class="ci-head"><div><p>PRE-TRADE CHECKLIST</p><h2>Checklist insights</h2></div><small>${rows.length} trade${rows.length === 1 ? "" : "s"} with ticks</small></div>
       <div class="ci-compare">${col("✓ Every rule followed", F, "ok")}${col("✗ Skipped a rule", P, "bad")}</div>

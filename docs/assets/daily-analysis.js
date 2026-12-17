@@ -264,7 +264,7 @@
     page.querySelectorAll("[data-open-chart]").forEach((button) => button.addEventListener("click", () => {
       const entry = entries.find((item) => String(item.id) === button.dataset.entryId);
       const chart = entry?.charts.find((item) => String(item.id) === button.dataset.openChart);
-      if (chart) openLightbox(chart);
+      if (chart) openLightbox(chart, entry);
     }));
   }
 
@@ -279,7 +279,7 @@
     return `<article class="analysis-entry">
       <header><div><span>${dateLabel(entry.analysis_date)}</span><h3>${escapeHtml(title)}</h3></div><span class="analysis-bias ${escapeHtml(bias.toLowerCase())}">${escapeHtml(bias)}</span></header>
       ${entry.notes ? `<p class="analysis-notes">${escapeHtml(entry.notes)}</p>` : ""}
-      <div class="analysis-chart-grid">${entry.charts.length ? entry.charts.map((chart) => `<button data-entry-id="${entry.id}" data-open-chart="${chart.id}" type="button"><img alt="${escapeHtml(chart.file_name)}" loading="lazy" src="${escapeHtml(chart.signedUrl)}"><span>${escapeHtml(chart.file_name)}</span></button>`).join("") : '<div class="analysis-no-chart">No screenshots attached</div>'}</div>
+      <div class="analysis-chart-grid gj-shots-grid">${entry.charts.length ? entry.charts.map((chart) => `<button class="wr-shot gj-an-shot" data-entry-id="${entry.id}" data-open-chart="${chart.id}" type="button" title="${escapeHtml(chart.file_name)}"><img alt="${escapeHtml(chart.file_name)}" loading="lazy" src="${escapeHtml(chart.signedUrl)}"><em class="k-an">Analysis</em></button>`).join("") : '<div class="analysis-no-chart">No screenshots attached</div>'}</div>
       <footer><span>${entry.charts.length} chart${entry.charts.length === 1 ? "" : "s"}</span><div><button class="analysis-edit" data-edit-analysis="${entry.id}" type="button">Edit</button><button class="premium-delete" data-delete-analysis="${entry.id}" aria-label="Delete daily analysis" title="Delete" type="button">${trashIcon}</button></div></footer>
     </article>`;
   }
@@ -322,7 +322,7 @@
     });
     modal.querySelectorAll("[data-preview-existing]").forEach((button) => button.addEventListener("click", () => {
       const chart = entry.charts.find((item) => String(item.id) === button.dataset.previewExisting);
-      if (chart) openLightbox(chart);
+      if (chart) openLightbox(chart, entry);
     }));
     modal.querySelectorAll("[data-remove-chart]").forEach((button) => button.addEventListener("click", async () => {
       const chart = entry.charts.find((item) => String(item.id) === button.dataset.removeChart);
@@ -415,7 +415,24 @@
     renderPage();
   }
 
-  function openLightbox(chart) {
+  function openLightbox(chart, entry) {
+    // Same full-screen viewer as the Calendar and Weekly review (chart-viewer.js)
+    const viewer = window.greensJournalChartViewer;
+    if (viewer && entry) {
+      const list = entry.charts.map((c) => ({
+        date: entry.analysis_date,
+        kind: "Analysis",
+        bucket: "analysis-charts",
+        path: c.storage_path,
+        url: c.signedUrl || "",
+        file: c.file_name || "",
+        label: entry.title || "Daily market review",
+        sub: entry.market_bias ? `Bias: ${entry.market_bias}` : "",
+        tone: "",
+      }));
+      viewer.open(list, Math.max(0, entry.charts.findIndex((c) => c.id === chart.id)));
+      return;
+    }
     document.querySelector(".analysis-lightbox")?.remove();
     const lightbox = document.createElement("div");
     lightbox.className = "chart-lightbox analysis-lightbox";

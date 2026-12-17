@@ -801,7 +801,7 @@ html[data-theme="dark"] .ta-card { background: #0f1915; }
 .ci-col.bad { background: color-mix(in srgb, var(--red) 5%, var(--card)); border-color: color-mix(in srgb, var(--red) 22%, transparent); }
 .ci-col > span { font-size: 12px; font-weight: 700; }
 .ci-col > strong { display: block; font-size: 26px; font-variant-numeric: tabular-nums; letter-spacing: -.04em; margin: 4px 0 8px; }
-.ci-col dl { display: grid; gap: 6px; grid-template-columns: repeat(4, 1fr); margin: 0; }
+.ci-col dl { display: grid; gap: 6px; grid-template-columns: repeat(3, 1fr); margin: 0; }
 .ci-col dt { color: var(--muted); font-size: 10.5px; font-weight: 600; }
 .ci-col dd { font-size: 13.5px; font-variant-numeric: tabular-nums; font-weight: 700; margin: 0; }
 .gj-checklist-card .up { color: var(--green); } .gj-checklist-card .down { color: var(--red); }
@@ -816,3 +816,15 @@ html[data-theme="dark"] .ta-card { background: #0f1915; }
 .ci-bar i.down { background: var(--red); } .ci-bar i.up { background: var(--green); }
 .ci-rules b { font-size: 13px; font-variant-numeric: tabular-nums; min-width: 90px; text-align: right; }
 @media (max-width: 760px) { .ci-compare { grid-template-columns: 1fr; } .ci-col dl { grid-template-columns: repeat(2, 1fr); } .ci-rules li { grid-template-columns: 1fr auto; } .ci-bar { display: none; } }
+
+/* Dollars only: hide the app's Risk ($) and R multiple boxes; checklist header */
+.trade-modal .gj-hidden-field { display: none !important; }
+.ta-panel .ta-head h3 small { color: var(--muted); font-size: 11.5px; font-weight: 600; margin-left: 6px; }
+.ta-panel .ta-check { margin-top: 2px; }
+
+/* Daily analysis page: chart thumbnails like the Calendar / Weekly review */
+.analysis-chart-grid.gj-shots-grid { display: flex !important; flex-wrap: wrap; gap: 10px; grid-template-columns: none !important; }
+.analysis-chart-grid .gj-an-shot { aspect-ratio: auto !important; display: block !important; flex: 0 0 auto; height: 128px !important; min-height: 0 !important; padding: 0 !important; width: 204px !important; }
+.analysis-chart-grid .gj-an-shot img { border: 0 !important; border-radius: 0 !important; height: 100% !important; object-fit: cover; width: 100% !important; }
+.analysis-chart-grid .gj-an-shot > span { display: none !important; }
+@media (max-width: 640px) { .analysis-chart-grid .gj-an-shot { height: 92px !important; width: calc(50% - 5px) !important; } }
