@@ -174,8 +174,7 @@
     if (el._sig !== next) { el.innerHTML = next; el._sig = next; }
   }
 
-  /* Replace "Average R" (needs Risk entered on every trade) with Avg win vs avg loss,
-     unless trades in the month shown actually have an R multiple. */
+  /* Replace "Average R" with Avg win vs avg loss (the journal works in dollars). */
   function upgradeAverageR() {
     const cards = [...document.querySelectorAll(".metric-card:not(.gj-winloss-card)")].filter((c) => c.querySelector(".metric-label span")?.textContent.trim() === "Average R");
     const cur = shownMonth();
@@ -184,9 +183,6 @@
       if (!cur || !stats) { card.classList.remove("gj-hidden"); mine?.remove(); continue; }
       const prefix = `${cur.y}-${String(cur.m + 1).padStart(2, "0")}`;
       const month = allTrades.filter((t) => String(t.trade_date).startsWith(prefix));
-      if (month.some((t) => t.r_multiple !== null && t.r_multiple !== undefined && Number(t.r_multiple) !== 0)) {
-        card.classList.remove("gj-hidden"); mine?.remove(); continue;
-      }
       const nets = month.map((t) => (Number(t.pnl) || 0) - (Number(t.fees) || 0));
       const w = nets.filter((n) => n > 0), l = nets.filter((n) => n < 0);
       const avgW = w.length ? w.reduce((a, b) => a + b, 0) / w.length : 0;
