@@ -198,12 +198,20 @@
     setTimeout(() => URL.revokeObjectURL(url), 4000);
   }
 
-  function buildPayload(data, userId) {
+  async function accountSettings() {
+    try {
+      const { data } = await client().auth.getSession();
+      const m = data?.session?.user?.user_metadata || {};
+      return { gj_limits: m.gj_limits || null, gj_focus: m.gj_focus || {} };
+    } catch { return {}; }
+  }
+  function buildPayload(data, userId, settings = {}) {
     return {
       app: "Greens Journal",
       backup_version: BACKUP_VERSION,
       created_at: new Date().toISOString(),
       user_id: userId,
+      settings,
       tables: data,
     };
   }
@@ -214,7 +222,7 @@
       if (!userId) throw new Error("Please sign in first.");
       const data = await collectData();
       const enc = new TextEncoder();
-      const files = [{ name: "greens-journal-data.json", data: enc.encode(JSON.stringify(buildPayload(data, userId), null, 2)) }];
+      const files = [{ name: "greens-journal-data.json", data: enc.encode(JSON.stringify(buildPayload(data, userId, await accountSettings()), null, 2)) }];
       const missing = [];
       for (const t of TABLES.filter((x) => x.bucket)) {
         const rows = data[t.name] || [];
@@ -242,7 +250,7 @@
       const userId = await currentUserId();
       if (!userId) throw new Error("Please sign in first.");
       const data = await collectData();
-      download(new Blob([JSON.stringify(buildPayload(data, userId), null, 2)], { type: "application/json" }), `greens-journal-data-${stamp()}.json`);
+      download(new Blob([JSON.stringify(buildPayload(data, userId, await accountSettings()), null, 2)], { type: "application/json" }), `greens-journal-data-${stamp()}.json`);
       markBackedUp();
       toast("Data backup downloaded", "Screenshots aren't included in this file.");
     });
@@ -367,6 +375,15 @@
           if (error) problems.push(`${t.label}: ${error.message}`);
           else added += chunk.length;
         }
+      }
+      if (payload.settings && (payload.settings.gj_limits || payload.settings.gj_focus)) {
+        try {
+          const cur = await accountSettings();
+          const merged = { gj_focus: { ...(payload.settings.gj_focus || {}), ...(cur.gj_focus || {}) } };
+          if (!cur.gj_limits && payload.settings.gj_limits) merged.gj_limits = payload.settings.gj_limits;
+          const { error } = await client().auth.updateUser({ data: merged });
+          if (error) problems.push(`Settings: ${error.message}`);
+        } catch (e) { problems.push(`Settings: ${e.message}`); }
       }
       await loadCounts();
       if (problems.length) {

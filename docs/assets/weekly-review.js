@@ -39,6 +39,7 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
   let currentView = "";
   let state = { status: "idle", trades: [], reviews: new Map(), error: "", userId: "", charts: [] };
   const signed = new Map(); // "bucket|path" -> { url, exp }
+  let focusChecks = {}; // { week_start: "yes" | "partly" | "no" }, saved in your account
   let openWeek = null;
   let showAll = false;
   let filter = "all"; // all | todo | done
@@ -80,6 +81,7 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
     try {
       const { data: sess } = await client().auth.getSession();
       state.userId = sess?.session?.user?.id || "";
+      focusChecks = { ...(sess?.session?.user?.user_metadata?.gj_focus || {}) };
       const meta = sess?.session?.user?.user_metadata?.gj_limits;
       if (meta) { try { localStorage.setItem("greens-journal-limits", JSON.stringify(meta)); } catch { /* ignore */ } }
       if (!state.userId) { state.status = "signed-out"; render(); return; }
@@ -101,6 +103,63 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
       state.error = e.message || String(e);
     }
     render();
+  }
+
+  /* ---------- last week's focus: did I stick to it? ---------- */
+  function previousFocus(ws) {
+    const prev = [...state.reviews.values()].filter((r) => r.focus && r.week_start < ws).sort((a, b) => b.week_start.localeCompare(a.week_start))[0];
+    return prev ? { text: prev.focus.replace(/^•\s*/gm, "").trim(), from: prev.week_start } : null;
+  }
+  function autoCheck(focus, w) {
+    const text = focus.toLowerCase();
+    const days = w.s.days.filter((d) => d.n);
+    if (!days.length) return null;
+    const max = text.match(/max(?:imum)?\.?\s*(\d+)\s*trades?/);
+    if (max) {
+      const n = Number(max[1]);
+      const most = days.reduce((a, d) => (d.n > a.n ? d : a), days[0]);
+      return most.n <= n
+        ? { ok: true, note: `Most in one day was ${most.n} trade${most.n === 1 ? "" : "s"}` }
+        : { ok: false, note: `${most.n} trades on ${dateOf(most.iso).toLocaleDateString("en-US", { weekday: "long" })}` };
+    }
+    const tag = TAGS.concat(w.s.tags.map((t) => t[0])).find((t) => text.includes(t.toLowerCase()) && /\b(zero|no|stop|avoid|without)\b/.test(text));
+    if (tag) {
+      const hit = w.s.tags.find((t) => t[0] === tag);
+      return hit ? { ok: false, note: `${tag} tagged ${hit[1]}×` } : { ok: true, note: `No ${tag} trades tagged` };
+    }
+    const lim = text.match(/(?:stop|limit|max loss).*?\$\s*(\d+(?:\.\d+)?)/);
+    if (lim) {
+      const cap = Number(lim[1]);
+      const worstDay = days.reduce((a, d) => (d.pnl < a.pnl ? d : a), days[0]);
+      return worstDay.pnl >= -cap - 0.004 ? { ok: true, note: `Worst day ${money(worstDay.pnl)}` } : { ok: false, note: `${dateOf(worstDay.iso).toLocaleDateString("en-US", { weekday: "long" })} hit ${money(worstDay.pnl)}` };
+    }
+    if (/rule/.test(text)) return w.s.broken ? { ok: false, note: `${w.s.broken} rule break${w.s.broken === 1 ? "" : "s"}` } : { ok: true, note: "Rules followed on every trade" };
+    return null;
+  }
+  async function saveFocusCheck(ws, value, card) {
+    const prev = focusChecks[ws];
+    if (value) focusChecks[ws] = value; else delete focusChecks[ws];
+    rerenderCard(card);
+    const { error } = await client().auth.updateUser({ data: { gj_focus: focusChecks } });
+    if (error) {
+      if (prev) focusChecks[ws] = prev; else delete focusChecks[ws];
+      rerenderCard(card);
+      const note = card.querySelector(".wr-fc-note");
+      if (note) { note.textContent = `Couldn't save: ${error.message}`; note.classList.add("bad"); }
+    }
+  }
+  function focusCheckHtml(w) {
+    const f = previousFocus(w.ws);
+    if (!f || !w.s.count) return "";
+    const v = focusChecks[w.ws] || "";
+    const auto = autoCheck(f.text, w);
+    const opt = (k, label) => `<button type="button" data-fc="${k}" aria-pressed="${v === k}" class="fc-${k}">${label}</button>`;
+    return `<div class="wr-fc ${v ? `set-${v}` : ""}">
+      <div class="wr-fc-text"><span>🎯 Focus from ${esc(weekLabel(f.from).replace(/, \d{4}$/, ""))}</span><p>${esc(f.text)}</p>
+        ${auto ? `<small class="wr-fc-auto ${auto.ok ? "ok" : "bad"}">${auto.ok ? "✓" : "✗"} Your trades: ${esc(auto.note)}</small>` : ""}
+        <small class="wr-fc-note" aria-live="polite"></small></div>
+      <div class="wr-fc-ask"><span>Did you stick to it?</span><div class="wr-fc-opts" role="group" aria-label="Did you stick to your focus?">${opt("yes", "✓ Yes")}${opt("partly", "Partly")}${opt("no", "✗ No")}</div></div>
+    </div>`;
   }
 
   /* ---------- charts from trades and daily analyses ---------- */
@@ -348,8 +407,10 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
     const rating = r?.rating || 0;
     const complete = r && (r.worked || r.stop_doing || r.focus);
     const chip = complete ? `<span class="wr-chip done">✓ Reviewed</span>` : w.s.count ? `<span class="wr-chip todo">${isCurrent ? "In progress" : "Needs review"}</span>` : `<span class="wr-chip quiet">No trades</span>`;
+    const fc = focusChecks[w.ws];
+    const fcChip = fc ? `<span class="wr-chip fc-${fc}" title="Last week's focus">🎯 ${fc === "yes" ? "Kept" : fc === "partly" ? "Partly" : "Missed"}</span>` : "";
     return `<div><p>${isCurrent ? "THIS WEEK" : w.ws === lastWeek() ? "LAST WEEK" : "WEEK OF"}</p><h3>${esc(weekLabel(w.ws))}</h3></div>
-      <div class="wr-head-right">${rating ? `<span class="wr-score" title="Discipline ${rating}/5">${"★".repeat(rating)}<i>${"★".repeat(5 - rating)}</i></span>` : ""}${chip}<button type="button" class="wr-caret" aria-label="${state.reviews && openWeek === w.ws ? "Collapse week" : "Expand week"}" aria-expanded="${openWeek === w.ws}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 9.5 12 15l5.5-5.5"/></svg></button></div>`;
+      <div class="wr-head-right">${fcChip}${rating ? `<span class="wr-score" title="Discipline ${rating}/5">${"★".repeat(rating)}<i>${"★".repeat(5 - rating)}</i></span>` : ""}${chip}<button type="button" class="wr-caret" aria-label="${state.reviews && openWeek === w.ws ? "Collapse week" : "Expand week"}" aria-expanded="${openWeek === w.ws}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 9.5 12 15l5.5-5.5"/></svg></button></div>`;
   }
 
   function tradeRow(t) {
@@ -375,7 +436,7 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
     const r = state.reviews.get(w.ws) || {};
     const s = w.s;
     const tone = s.total > 0.004 ? "up" : s.total < -0.004 ? "down" : "";
-    const summary = `<div class="wr-summary">
+    const summary = `${focusCheckHtml(w)}<div class="wr-summary">
         ${dayStrip(s)}
         <div class="wr-kpis">
           <div><span>Net P&amp;L</span><strong class="${tone}">${esc(money(s.total))}</strong></div>
@@ -451,6 +512,8 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
     const ratings = [...state.reviews.values()].map((r) => r.rating).filter(Boolean);
     const avg = ratings.length ? ratings.reduce((a, n) => a + n, 0) / ratings.length : 0;
     const next = due[0] || all.find((w) => w.ws === thisWeek() && w.list.length);
+    const fcVals = Object.values(focusChecks);
+    const fcStat = { total: fcVals.length, kept: fcVals.filter((v) => v === "yes").length, rate: fcVals.length ? (fcVals.reduce((a, v) => a + (v === "yes" ? 1 : v === "partly" ? 0.5 : 0), 0) / fcVals.length) * 100 : 0 };
     const lastFocus = [...state.reviews.values()].sort((a, b) => b.week_start.localeCompare(a.week_start)).find((r) => r.focus);
     return `
       <section class="wr-hero">
@@ -465,6 +528,8 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
           <div><strong>${all.filter((w) => w.list.length && !isDone(w.ws)).length}</strong><span>to review</span></div>
           <div><strong>${streak}</strong><span>week streak</span></div>
           <div><strong>${avg ? avg.toFixed(1) : "—"}</strong><span>avg discipline</span></div>
+          <div><strong>${fcStat.total ? `${fcStat.kept}/${fcStat.total}` : "—"}</strong><span>focus kept</span></div>
+          <div><strong>${fcStat.total ? `${Math.round(fcStat.rate)}%` : "—"}</strong><span>follow-through</span></div>
         </div>
       </section>
       ${lastFocus ? `<div class="wr-focus-banner"><span>🎯 Your current focus</span><p>${esc(lastFocus.focus)}</p><small>From ${esc(weekLabel(lastFocus.week_start))}</small></div>` : ""}`;
@@ -579,6 +644,8 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
     if (!card || card.classList.contains("wr-setup")) return;
     const ws = card.dataset.week;
 
+    const fcBtn = t.closest("[data-fc]");
+    if (fcBtn) { saveFocusCheck(ws, focusChecks[ws] === fcBtn.dataset.fc ? "" : fcBtn.dataset.fc, card); return; }
     const shot = t.closest("[data-shot]");
     if (shot) { openLightbox(ws, Number(shot.dataset.shot)); return; }
     const sug = t.closest("[data-sug]");
