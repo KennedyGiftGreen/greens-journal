@@ -2,8 +2,8 @@
    Makes the site installable and lets it open even with a weak connection.
    Network first: you always get the newest version when online.
    Your journal data (Supabase) is never cached here; it always comes live from your database. */
-const CACHE = "greens-journal-shell-v1";
-const SHELL = ["/greens-journal/", "/greens-journal/manifest.webmanifest", "/greens-journal/icons/icon-192.png"];
+const CACHE = "greens-journal-shell-v2";
+const SHELL = ["/greens-journal/", "/greens-journal/manifest.webmanifest", "/greens-journal/icons/icon-192.png?v=2"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
