@@ -464,5 +464,12 @@
     });
   });
   observer.observe(document.documentElement, { childList: true, characterData: true, subtree: true });
+  // Reload analyses when another part of the journal adds charts (e.g. the Weekly review)
+  window.addEventListener("gj:analyses-changed", () => {
+    calendarUserId = "";
+    entriesLoadedAt = 0;
+    ensureCalendarSummaries();
+    if (currentView === VIEW) loadEntries(true);
+  });
   syncInterface();
 })();

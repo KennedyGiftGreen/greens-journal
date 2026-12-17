@@ -40,6 +40,10 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
   let state = { status: "idle", trades: [], reviews: new Map(), error: "", userId: "", charts: [] };
   const signed = new Map(); // "bucket|path" -> { url, exp }
   let focusChecks = {}; // { week_start: "yes" | "partly" | "no" }, saved in your account
+  let uploader = null; // { ws, day, target: "analysis" | tradeId, files: [], busy, error }
+  let tradeChartsAdded = false;
+  const ALLOWED = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+  const MAX_SIZE = 8 * 1024 * 1024;
   let openWeek = null;
   let showAll = false;
   let filter = "all"; // all | todo | done
@@ -219,12 +223,14 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
 
   function chartsHtml(ws) {
     const list = chartsOf(ws);
-    if (!list.length) return "";
+    const addBtn = `<button type="button" class="wr-add-chart" data-add-chart>${uploader?.ws === ws ? "Close" : "+ Add chart"}</button>`;
+    if (!list.length) return `<div class="wr-charts"><div class="wr-charts-head"><span class="wr-flags-label">Charts</span><small>No screenshots yet</small>${addBtn}</div>${uploaderHtml(ws)}</div>`;
     const byDay = new Map();
     list.forEach((c, i) => { if (!byDay.has(c.date)) byDay.set(c.date, []); byDay.get(c.date).push({ ...c, i }); });
     const nTrade = list.filter((c) => c.kind === "Trade").length, nAn = list.length - nTrade;
     return `<div class="wr-charts">
-      <div class="wr-charts-head"><span class="wr-flags-label">Charts</span><small>${list.length} screenshot${list.length === 1 ? "" : "s"}${nTrade && nAn ? ` · ${nTrade} trade · ${nAn} analysis` : ""}</small></div>
+      <div class="wr-charts-head"><span class="wr-flags-label">Charts</span><small>${list.length} screenshot${list.length === 1 ? "" : "s"}${nTrade && nAn ? ` · ${nTrade} trade · ${nAn} analysis` : ""}</small>${addBtn}</div>
+      ${uploaderHtml(ws)}
       <div class="wr-charts-days">${[...byDay.entries()].map(([d, cs]) => `<div class="wr-chart-day">
           <span class="wr-chart-date">${esc(shortDate(d))}</span>
           <div class="wr-shots">${cs.map((c) => `<button type="button" class="wr-shot" data-shot="${c.i}" title="${esc(`${c.kind}: ${c.label}`)}">
@@ -234,6 +240,127 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
         </div>`).join("")}</div>
     </div>`;
   }
+
+  /* ---------- add charts (synced to calendar + daily analysis) ---------- */
+  function defaultDay(ws) {
+    const w = weekOf(ws);
+    const today = isoOf(new Date());
+    if (today >= ws && today <= addDays(ws, 6) && w?.list.some((t) => t.trade_date === today)) return today;
+    const traded = w?.list.map((t) => t.trade_date).sort() || [];
+    return traded[traded.length - 1] || (today >= ws && today <= addDays(ws, 6) ? today : ws);
+  }
+  function uploaderHtml(ws) {
+    if (uploader?.ws !== ws) return "";
+    const u = uploader;
+    const trades = state.trades.filter((t) => t.trade_date === u.day);
+    const dayBtn = (i) => {
+      const iso = addDays(ws, i);
+      const n = state.trades.filter((t) => t.trade_date === iso).length;
+      return `<button type="button" data-up-day="${iso}" aria-pressed="${u.day === iso}"><b>${DAYS[i]}</b><small>${dateOf(iso).getDate()}${n ? ` · ${n} trade${n === 1 ? "" : "s"}` : ""}</small></button>`;
+    };
+    const target = (val, label, sub) => `<button type="button" data-up-target="${esc(val)}" aria-pressed="${String(u.target) === String(val)}"><b>${label}</b>${sub ? `<small>${sub}</small>` : ""}</button>`;
+    const an = state.charts.find((c) => c.kind === "Analysis" && c.date === u.day);
+    return `<div class="wr-uploader" data-uploader>
+      <div class="wr-up-row"><span class="wr-up-label">1 · Day</span><div class="wr-up-days">${DAYS.map((_, i) => dayBtn(i)).join("")}</div></div>
+      <div class="wr-up-row"><span class="wr-up-label">2 · Attach to</span><div class="wr-up-targets">
+        ${target("analysis", "📊 Daily analysis", an ? "Adds to this day's analysis" : "Creates this day's analysis")}
+        ${trades.map((t) => target(t.id, esc(`${t.symbol || "Trade"} ${money(net(t))}`), esc([t.setup, t.session].filter(Boolean).join(" · ")))).join("")}
+      </div></div>
+      <div class="wr-up-row"><span class="wr-up-label">3 · Images</span>
+        <label class="wr-drop" data-drop>
+          <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden data-up-file>
+          <strong>Drop charts here, click to choose, or paste (Ctrl+V)</strong><small>PNG, JPG, WebP or GIF · up to 8 MB each · original quality kept</small>
+        </label>
+      </div>
+      ${u.files.length ? `<ul class="wr-up-files">${u.files.map((f, i) => `<li><img src="${f.preview}" alt=""><span>${esc(f.file.name)}</span><small>${(f.file.size / 1048576).toFixed(1)} MB</small><button type="button" data-up-remove="${i}" aria-label="Remove">×</button></li>`).join("")}</ul>` : ""}
+      ${u.error ? `<p class="wr-up-error">${esc(u.error)}</p>` : ""}
+      <div class="wr-up-actions"><span class="wr-up-note">Shows on ${esc(shortDate(u.day))} in your calendar${u.target === "analysis" ? " and Daily analysis" : " under that trade"}.</span>
+        <button type="button" class="wr-cancel" data-up-cancel>Cancel</button>
+        <button type="button" class="wr-save" data-up-save ${!u.files.length || u.busy ? "disabled" : ""}>${u.busy ? esc(u.busy) : `Add ${u.files.length || ""} chart${u.files.length === 1 ? "" : "s"}`}</button></div>
+    </div>`;
+  }
+  function addFiles(fileList) {
+    if (!uploader) return;
+    const bad = [];
+    [...fileList].forEach((file) => {
+      if (!ALLOWED.has(file.type)) return bad.push(`${file.name || "Pasted image"} isn't a PNG, JPG, WebP or GIF`);
+      if (file.size > MAX_SIZE) return bad.push(`${file.name} is larger than 8 MB`);
+      if (!file.name || file.name === "image.png") file = new File([file], `chart-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.${file.type.split("/")[1] || "png"}`, { type: file.type });
+      uploader.files.push({ file, preview: URL.createObjectURL(file) });
+    });
+    uploader.error = bad.join(" · ");
+    rerenderWeek(uploader.ws);
+  }
+  function rerenderWeek(ws) {
+    const card = document.querySelector(`.wr-card[data-week="${ws}"]`);
+    if (card) rerenderCard(card);
+  }
+  async function uploadCharts() {
+    const u = uploader;
+    if (!u || !u.files.length || u.busy) return;
+    const { data: authData } = await client().auth.getSession();
+    const uid = authData?.session?.user?.id;
+    if (!uid) { u.error = "Please sign in again."; rerenderWeek(u.ws); return; }
+    try {
+      let analysisId = null, bucket, table, parentCol, parentId, kindLabel;
+      if (u.target === "analysis") {
+        u.busy = "Preparing…"; rerenderWeek(u.ws);
+        const { data: existing, error: e1 } = await client().from("daily_analyses").select("id,analysis_date,title,market_bias").eq("analysis_date", u.day).order("id", { ascending: false }).limit(1);
+        if (e1) throw e1;
+        let row = existing?.[0];
+        if (!row) {
+          const { data, error } = await client().from("daily_analyses").insert({ analysis_date: u.day, title: "Daily market review", market_bias: "Neutral", notes: "", updated_at: new Date().toISOString() }).select("id,analysis_date,title,market_bias").single();
+          if (error) throw error;
+          row = data;
+        }
+        analysisId = row.id;
+        bucket = "analysis-charts"; table = "analysis_charts"; parentCol = "analysis_id"; parentId = row.id; kindLabel = { kind: "Analysis", label: row.title || "Daily analysis", sub: row.market_bias ? `Bias: ${row.market_bias}` : "", tone: "" };
+      } else {
+        const t = state.trades.find((x) => String(x.id) === String(u.target));
+        if (!t) throw new Error("Pick a trade or Daily analysis.");
+        bucket = "trade-charts"; table = "trade_charts"; parentCol = "trade_id"; parentId = t.id;
+        kindLabel = { kind: "Trade", label: `${t.symbol || "Trade"} ${money(net(t))}`, sub: [t.setup, t.session].filter(Boolean).join(" · "), tone: net(t) > 0 ? "up" : net(t) < 0 ? "down" : "" };
+      }
+      let done = 0;
+      for (const f of [...u.files]) {
+        u.busy = `Uploading ${done + 1} of ${u.files.length + done}…`; rerenderWeek(u.ws);
+        const ext = (f.file.name.split(".").pop() || "png").replace(/[^a-zA-Z0-9]/g, "") || "png";
+        const path = `${uid}/${parentId}/${crypto.randomUUID()}.${ext}`;
+        const up = await client().storage.from(bucket).upload(path, f.file, { contentType: f.file.type, upsert: false });
+        if (up.error) throw up.error;
+        const { data: rec, error } = await client().from(table).insert({ [parentCol]: parentId, storage_path: path, file_name: f.file.name }).select("id,created_at").single();
+        if (error) { await client().storage.from(bucket).remove([path]); throw error; }
+        state.charts.push({ key: `${kindLabel.kind[0].toLowerCase()}${rec.id}`, date: u.day, bucket, path, file: f.file.name, order: rec.created_at || new Date().toISOString(), ...kindLabel });
+        signed.set(`${bucket}|${path}`, { url: f.preview, exp: Date.now() + 50 * 60000 });
+        u.files.shift();
+        done++;
+      }
+      state.charts.sort((x, y) => x.date.localeCompare(y.date) || x.kind.localeCompare(y.kind) || x.order.localeCompare(y.order));
+      const ws = u.ws;
+      uploader = null;
+      if (bucket === "analysis-charts") window.dispatchEvent(new CustomEvent("gj:analyses-changed", { detail: { date: analysisId } }));
+      else tradeChartsAdded = true;
+      rerenderWeek(ws);
+      toastMsg(`${done} chart${done === 1 ? "" : "s"} added`, `${shortDate(u.day)} · ${kindLabel.kind === "Trade" ? kindLabel.label : "Daily analysis"}`);
+    } catch (e) {
+      u.busy = "";
+      u.error = `Couldn't upload: ${e.message || e}`;
+      rerenderWeek(u.ws);
+    }
+  }
+  function toastMsg(title, detail) {
+    const el = document.createElement("div");
+    el.className = "goals-toast backup-toast";
+    el.innerHTML = `<span>✓</span><div><strong>${esc(title)}</strong><small>${esc(detail)}</small></div>`;
+    document.body.appendChild(el);
+    setTimeout(() => el.remove(), 4000);
+  }
+  // paste a screenshot straight into the open uploader
+  document.addEventListener("paste", (e) => {
+    if (!uploader || currentView !== VIEW) return;
+    const files = [...(e.clipboardData?.files || [])].filter((f) => f.type.startsWith("image/"));
+    if (files.length) { e.preventDefault(); addFiles(files); }
+  });
 
   /* lightbox */
   function openLightbox(ws, index) {
@@ -563,6 +690,10 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
       page.className = "review-page";
       page.addEventListener("click", onClick);
       page.addEventListener("input", onInput);
+      page.addEventListener("change", (e) => { if (e.target.matches("[data-up-file]")) { addFiles(e.target.files); e.target.value = ""; } });
+      page.addEventListener("dragover", (e) => { const z = e.target.closest("[data-drop]"); if (z) { e.preventDefault(); z.classList.add("over"); } });
+      page.addEventListener("dragleave", (e) => { e.target.closest("[data-drop]")?.classList.remove("over"); });
+      page.addEventListener("drop", (e) => { const z = e.target.closest("[data-drop]"); if (z) { e.preventDefault(); addFiles(e.dataTransfer.files); } });
       wsEl.appendChild(page);
     }
     let body;
@@ -644,6 +775,22 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
     if (!card || card.classList.contains("wr-setup")) return;
     const ws = card.dataset.week;
 
+    if (t.closest("[data-add-chart]")) {
+      uploader = uploader?.ws === ws ? null : { ws, day: defaultDay(ws), target: "analysis", files: [], busy: "", error: "" };
+      rerenderCard(card);
+      return;
+    }
+    if (uploader?.ws === ws) {
+      const d = t.closest("[data-up-day]");
+      if (d) { uploader.day = d.dataset.upDay; uploader.target = "analysis"; rerenderCard(card); return; }
+      const tg = t.closest("[data-up-target]");
+      if (tg) { uploader.target = tg.dataset.upTarget === "analysis" ? "analysis" : tg.dataset.upTarget; rerenderCard(card); return; }
+      const rm = t.closest("[data-up-remove]");
+      if (rm) { uploader.files.splice(Number(rm.dataset.upRemove), 1); rerenderCard(card); return; }
+      if (t.closest("[data-up-cancel]")) { uploader = null; rerenderCard(card); return; }
+      if (t.closest("[data-up-save]")) { uploadCharts(); return; }
+      if (t.closest("[data-uploader]")) return;
+    }
     const fcBtn = t.closest("[data-fc]");
     if (fcBtn) { saveFocusCheck(ws, focusChecks[ws] === fcBtn.dataset.fc ? "" : fcBtn.dataset.fc, card); return; }
     const shot = t.closest("[data-shot]");
@@ -699,7 +846,15 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
 
   /* ---------- navigation ---------- */
   const icon = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4.5" width="16" height="15.5" rx="3"/><path d="M8 3v3M16 3v3M4 9.5h16M8.5 14.5l2.2 2.2 4.8-4.8"/></svg>';
-  function deactivate() {
+  function deactivate(e) {
+    if (tradeChartsAdded && e?.currentTarget && /Calendar|Trade log/i.test(e.currentTarget.textContent || "")) {
+      // the calendar keeps its own copy of trade charts: reload once so the new ones show
+      e.preventDefault(); e.stopImmediatePropagation();
+      flushAll();
+      tradeChartsAdded = false;
+      setTimeout(() => location.reload(), 150);
+      return;
+    }
     flushAll();
     currentView = "";
     const ws = document.querySelector(".workspace");
