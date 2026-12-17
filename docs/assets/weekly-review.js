@@ -1,22 +1,24 @@
-/* Greens Journal — Weekly review
-   A "Weekly review" page in the sidebar. Each trading week (Mon–Sun) gets a card with
-   that week's numbers and three questions: what worked, what to stop, and one focus
-   for next week, plus a 1–5 discipline score. Reviews save to your account
-   (weekly_reviews table), so they're on every device and in your backups.
-   A reminder appears from Friday evening to Monday if last week isn't reviewed yet. */
+/* Greens Journal — Weekly review (v2)
+   A "Weekly review" page in the sidebar. Each trading week (Mon–Sun) gets a card with:
+   - a day-by-day P&L strip and the week's key numbers
+   - discipline flags (rule breaks, limit days, mistake tags) you can edit right there:
+     tap a trade to switch "Rules followed" or toggle its mistake tags (saved to that trade)
+   - three questions with one-tap suggestions from your numbers, and a 1–5 discipline score
+   - autosave while you type, so there's no save button to forget
+   Reviews live in your account (weekly_reviews table): every device, and in your backups. */
 (() => {
   const VIEW = "weekly-review";
   const TABLE = "weekly_reviews";
   const PROJECT_REF = "lgywsxglwkdsbzwrzpfe";
   const REMIND_KEY = "greens-journal-review-reminded";
+  const TAGS = ["FOMO", "Early entry", "Late entry", "Early exit", "Held too long", "Oversized", "Moved stop", "No stop", "Revenge trade", "Overtrading", "Ignored bias", "Broke setup rules"];
+  const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
   const SETUP_SQL = `-- Greens Journal: weekly reviews (run once)
 create table if not exists public.weekly_reviews (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
   week_start date not null,
-  worked text,
-  stop_doing text,
-  focus text,
+  worked text, stop_doing text, focus text,
   rating smallint check (rating between 1 and 5),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
@@ -38,45 +40,50 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
   let state = { status: "idle", trades: [], reviews: new Map(), error: "", userId: "" };
   let openWeek = null;
   let showAll = false;
-  let reminded = false;
+  let filter = "all"; // all | todo | done
+  const tagsOpen = new Set();
+  const isDone = (ws) => { const r = state.reviews.get(ws); return !!(r && (r.worked || r.stop_doing || r.focus)); };
   let remindScheduled = false;
+  const timers = new Map();
 
+  /* ---------- helpers ---------- */
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   const money = (v, sign = true) => {
     const s = Math.abs(v).toLocaleString("en-US", { style: "currency", currency: "USD" });
     return v < -0.004 ? `−${s}` : sign && v > 0.004 ? `+${s}` : s;
   };
+  const shortMoney = (v) => { const a = Math.abs(v); const s = a >= 1000 ? `$${(a / 1000).toFixed(1)}k` : `$${Math.round(a)}`; return v < -0.004 ? `−${s}` : v > 0.004 ? `+${s}` : "$0"; };
   const net = (t) => (Number(t.pnl) || 0) - (Number(t.fees) || 0);
+  const tagsOf = (t) => (Array.isArray(t.mistakes) ? t.mistakes : typeof t.mistakes === "string" && t.mistakes ? t.mistakes.split(/[,;]/) : []).map((m) => String(m).trim()).filter(Boolean);
   const pad = (n) => String(n).padStart(2, "0");
   const isoOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   const dateOf = (iso) => new Date(`${iso}T12:00:00`);
-  function weekStart(iso) {
-    const d = dateOf(iso);
-    const dow = (d.getDay() + 6) % 7; // Monday = 0
-    d.setDate(d.getDate() - dow);
-    return isoOf(d);
-  }
+  const addDays = (iso, n) => { const d = dateOf(iso); d.setDate(d.getDate() + n); return isoOf(d); };
+  const weekStart = (iso) => { const d = dateOf(iso); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return isoOf(d); };
+  const thisWeek = () => weekStart(isoOf(new Date()));
+  const lastWeek = () => addDays(thisWeek(), -7);
+  const shortDate = (iso) => dateOf(iso).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
   function weekLabel(ws) {
-    const a = dateOf(ws), b = dateOf(ws); b.setDate(b.getDate() + 6);
-    const sameMonth = a.getMonth() === b.getMonth();
+    const a = dateOf(ws), b = dateOf(addDays(ws, 6));
     const left = a.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-    const right = b.toLocaleDateString("en-US", sameMonth ? { day: "numeric" } : { month: "short", day: "numeric" });
+    const right = b.toLocaleDateString("en-US", a.getMonth() === b.getMonth() ? { day: "numeric" } : { month: "short", day: "numeric" });
     return `${left} – ${right}, ${b.getFullYear()}`;
   }
-  const thisWeek = () => weekStart(isoOf(new Date()));
-  const lastWeek = () => { const d = dateOf(thisWeek()); d.setDate(d.getDate() - 7); return isoOf(d); };
+  const limitsNow = () => { try { return JSON.parse(localStorage.getItem("greens-journal-limits") || "null"); } catch { return null; } };
   const missingTable = (e) => e && (e.code === "42P01" || e.code === "PGRST205" || /does not exist|schema cache|Could not find the table/i.test(e.message || ""));
 
+  /* ---------- data ---------- */
   async function load() {
     if (!client()) return;
-    state.status = "loading";
-    render();
+    if (state.status !== "ready") { state.status = "loading"; render(); }
     try {
       const { data: sess } = await client().auth.getSession();
       state.userId = sess?.session?.user?.id || "";
+      const meta = sess?.session?.user?.user_metadata?.gj_limits;
+      if (meta) { try { localStorage.setItem("greens-journal-limits", JSON.stringify(meta)); } catch { /* ignore */ } }
       if (!state.userId) { state.status = "signed-out"; render(); return; }
       const [tr, rv] = await Promise.all([
-        client().from("trades").select("trade_date,pnl,fees,setup,grade,rules_followed,mistakes,symbol").order("trade_date").limit(10000),
+        client().from("trades").select("id,trade_date,pnl,fees,setup,session,symbol,grade,rules_followed,mistakes").order("trade_date").order("id").limit(10000),
         client().from(TABLE).select("*").order("week_start", { ascending: false }).limit(1000),
       ]);
       if (tr.error) throw tr.error;
@@ -94,7 +101,6 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
     render();
   }
 
-  /* ---------- Week stats ---------- */
   function weeks() {
     const map = new Map();
     for (const t of state.trades) {
@@ -103,182 +109,415 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
       map.get(ws).push(t);
     }
     for (const ws of [thisWeek(), lastWeek(), ...state.reviews.keys()]) if (!map.has(ws)) map.set(ws, []);
-    return [...map.entries()].sort((a, b) => b[0].localeCompare(a[0])).map(([ws, list]) => ({ ws, list, stats: statsOf(list) }));
+    return [...map.entries()].sort((a, b) => b[0].localeCompare(a[0])).map(([ws, list]) => ({ ws, list, s: statsOf(ws, list) }));
   }
-  function limitsNow() { try { return JSON.parse(localStorage.getItem("greens-journal-limits") || "null"); } catch { return null; } }
-  function statsOf(list) {
+
+  function statsOf(ws, list) {
     const nets = list.map(net);
-    const total = nets.reduce((s, n) => s + n, 0);
+    const total = nets.reduce((a, n) => a + n, 0);
     const wins = nets.filter((n) => n > 0).length, losses = nets.filter((n) => n < 0).length;
-    const days = new Map();
-    list.forEach((t) => { const d = days.get(t.trade_date) || { pnl: 0, n: 0, worst: 0 }; const v = net(t); d.pnl += v; d.n++; d.worst = Math.min(d.worst, v); days.set(t.trade_date, d); });
+    const days = DAYS.map((_, i) => {
+      const iso = addDays(ws, i);
+      const ts = list.filter((t) => t.trade_date === iso);
+      return { iso, pnl: ts.reduce((a, t) => a + net(t), 0), n: ts.length, worst: Math.min(0, ...ts.map(net)) };
+    });
+    const traded = days.filter((d) => d.n);
     const best = list.reduce((a, t) => (!a || net(t) > net(a) ? t : a), null);
     const worst = list.reduce((a, t) => (!a || net(t) < net(a) ? t : a), null);
-    const mistakes = new Map();
-    list.forEach((t) => {
-      const arr = Array.isArray(t.mistakes) ? t.mistakes : typeof t.mistakes === "string" && t.mistakes ? t.mistakes.split(/[,;]/) : [];
-      arr.map((m) => String(m).trim()).filter(Boolean).forEach((m) => mistakes.set(m, (mistakes.get(m) || 0) + 1));
-    });
-    const topMistake = [...mistakes.entries()].sort((a, b) => b[1] - a[1])[0] || null;
+    const tagCount = new Map();
+    list.forEach((t) => tagsOf(t).forEach((m) => tagCount.set(m, (tagCount.get(m) || 0) + 1)));
     const broken = list.filter((t) => t.rules_followed === false).length;
     const lim = limitsNow();
-    const limitDays = lim ? [...days.values()].filter((d) => (lim.daily > 0 && d.pnl <= -lim.daily) || (lim.perTrade > 0 && d.worst <= -lim.perTrade) || (lim.maxTrades > 0 && d.n > lim.maxTrades)).length : null;
-    return { total, count: list.length, wins, losses, winRate: wins + losses ? (wins / (wins + losses)) * 100 : 0, days: days.size, green: [...days.values()].filter((d) => d.pnl > 0).length, best, worst, topMistake, broken, limitDays };
+    const limitDays = lim ? traded.filter((d) => (lim.daily > 0 && d.pnl <= -lim.daily) || (lim.perTrade > 0 && d.worst <= -lim.perTrade) || (lim.maxTrades > 0 && d.n > lim.maxTrades)) : [];
+    const setups = new Map();
+    list.forEach((t) => { if (t.setup) setups.set(t.setup, (setups.get(t.setup) || 0) + net(t)); });
+    const bestSetup = [...setups.entries()].sort((a, b) => b[1] - a[1])[0] || null;
+    const busiest = traded.reduce((a, d) => (!a || d.n > a.n ? d : a), null);
+    return {
+      total, count: list.length, wins, losses, winRate: wins + losses ? (wins / (wins + losses)) * 100 : 0,
+      days, traded: traded.length, green: traded.filter((d) => d.pnl > 0).length,
+      best, worst, tags: [...tagCount.entries()].sort((a, b) => b[1] - a[1]), broken, limitDays, lim, bestSetup, busiest,
+      flags: broken + limitDays.length + [...tagCount.values()].reduce((a, n) => a + n, 0),
+    };
   }
 
-  /* ---------- Saving ---------- */
-  async function save(ws, card) {
-    const btn = card.querySelector("[data-save]");
-    const status = card.querySelector(".wr-status");
+  /* ---------- suggestions ---------- */
+  function suggestions(s) {
+    const worked = [], stop = [], focus = [];
+    if (s.best && net(s.best) > 0) worked.push(`Best trade ${money(net(s.best))} on ${s.best.symbol || "my setup"}${s.best.setup ? ` (${s.best.setup})` : ""}`);
+    if (s.green) worked.push(`${s.green} green day${s.green === 1 ? "" : "s"} out of ${s.traded}`);
+    if (s.count && s.broken === 0) worked.push("Followed my rules on every trade");
+    if (s.count && !s.limitDays.length && s.lim) worked.push("Stayed inside my loss limits");
+    if (s.bestSetup && s.bestSetup[1] > 0) worked.push(`${s.bestSetup[0]} made ${money(s.bestSetup[1])}`);
+    s.tags.slice(0, 3).forEach(([tag, n]) => stop.push(`${tag}${n > 1 ? ` (${n}×)` : ""}`));
+    if (s.limitDays.length) stop.push("Trading on after hitting my loss limit");
+    if (s.worst && net(s.worst) < 0 && s.lim?.perTrade > 0 && -net(s.worst) > s.lim.perTrade) stop.push(`Letting one loss reach ${money(net(s.worst))}`);
+    if (s.busiest && s.busiest.n >= 3) stop.push(`Overtrading (${s.busiest.n} trades on ${dateOf(s.busiest.iso).toLocaleDateString("en-US", { weekday: "long" })})`);
+    if (s.broken) stop.push(`Breaking my rules (${s.broken} trade${s.broken === 1 ? "" : "s"})`);
+    if (s.busiest && s.busiest.n >= 3) focus.push("Max 2 trades a day");
+    if (s.lim?.daily > 0) focus.push(`Stop for the day at −${money(s.lim.daily, false)}`);
+    else if (s.total < 0) focus.push("Set a daily loss limit and respect it");
+    if (s.bestSetup && s.bestSetup[1] > 0) focus.push(`Only take ${s.bestSetup[0]} setups`);
+    if (s.tags[0]) focus.push(`Zero ${s.tags[0][0]} trades`);
+    focus.push("Only A+ setups, wait for confirmation");
+    const uniq = (a) => [...new Set(a)].slice(0, 4);
+    return { worked: uniq(worked), stop_doing: uniq(stop), focus: uniq(focus) };
+  }
+
+  /* ---------- saving ---------- */
+  function setStatus(card, text, bad = false) {
+    const el = card?.querySelector(".wr-status");
+    if (el) { el.textContent = text; el.classList.toggle("bad", bad); }
+  }
+  function queueSave(ws, card, delay = 800) {
+    clearTimeout(timers.get(ws));
+    setStatus(card, "Editing…");
+    timers.set(ws, setTimeout(() => saveReview(ws, card), delay));
+  }
+  async function saveReview(ws, card) {
+    timers.delete(ws);
     const val = (n) => card.querySelector(`[name="${n}"]`)?.value.trim() || null;
     const rating = Number(card.querySelector("[data-rating]")?.dataset.rating) || null;
-    btn.disabled = true;
-    status.textContent = "Saving…";
     const row = { user_id: state.userId, week_start: ws, worked: val("worked"), stop_doing: val("stop_doing"), focus: val("focus"), rating, updated_at: new Date().toISOString() };
+    if (!row.worked && !row.stop_doing && !row.focus && !row.rating && !state.reviews.has(ws)) { setStatus(card, ""); return; }
+    setStatus(card, "Saving…");
     const { data, error } = await client().from(TABLE).upsert(row, { onConflict: "user_id,week_start" }).select().single();
-    btn.disabled = false;
-    if (error) { status.textContent = `Couldn't save: ${error.message}`; status.classList.add("bad"); return; }
+    if (error) { setStatus(card, `Couldn't save: ${error.message}`, true); return; }
     state.reviews.set(ws, data || row);
-    status.textContent = "Saved ✓";
-    status.classList.remove("bad");
-    setTimeout(() => { openWeek = null; render(); }, 500);
+    setStatus(card, `Saved ✓ ${new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`);
+    refreshHeader(card, ws);
+    refreshSummary();
   }
 
-  /* ---------- Rendering ---------- */
-  function statCell(label, value, sub = "", cls = "") {
-    return `<div><span>${label}</span><strong class="${cls}">${value}</strong>${sub ? `<small>${sub}</small>` : ""}</div>`;
+  async function updateTrade(id, patch, card) {
+    const t = state.trades.find((x) => String(x.id) === String(id));
+    if (!t) return;
+    const before = { rules_followed: t.rules_followed, mistakes: t.mistakes };
+    Object.assign(t, patch);
+    rerenderCard(card);
+    const flagStatus = card.querySelector(".wr-flag-status");
+    if (flagStatus) flagStatus.textContent = "Saving…";
+    const { error } = await client().from("trades").update(patch).eq("id", t.id);
+    const s2 = card.isConnected ? card : document.querySelector(`.wr-card[data-week="${weekStart(t.trade_date)}"]`);
+    const fs = s2?.querySelector(".wr-flag-status");
+    if (error) {
+      Object.assign(t, before);
+      rerenderCard(s2);
+      const fs2 = s2?.querySelector(".wr-flag-status");
+      if (fs2) { fs2.textContent = `Couldn't update: ${error.message}`; fs2.classList.add("bad"); }
+      return;
+    }
+    if (fs) { fs.textContent = "Saved to trade ✓"; fs.classList.remove("bad"); }
   }
-  function weekCard(w, expanded) {
+
+  /* ---------- rendering ---------- */
+  function dayStrip(s) {
+    const max = Math.max(1, ...s.days.map((d) => Math.abs(d.pnl)));
+    return `<div class="wr-strip" aria-label="Daily P&amp;L">${s.days.map((d, i) => {
+      const h = d.n ? Math.max(8, (Math.abs(d.pnl) / max) * 100) : 0;
+      const cls = !d.n ? "none" : d.pnl > 0.004 ? "up" : d.pnl < -0.004 ? "down" : "flat";
+      return `<div class="wr-day ${cls} ${i > 4 ? "wknd" : ""}" title="${esc(shortDate(d.iso))}${d.n ? ` · ${money(d.pnl)} · ${d.n} trade${d.n === 1 ? "" : "s"}` : " · no trades"}">
+        <div class="wr-day-bar"><i style="height:${h.toFixed(0)}%"></i></div>
+        <b>${d.n ? esc(shortMoney(d.pnl)) : "·"}</b><span>${DAYS[i].slice(0, 2)}</span></div>`;
+    }).join("")}</div>`;
+  }
+
+  function flagChips(s) {
+    const chips = [];
+    if (s.broken) chips.push(`<span class="wr-flag red">✗ ${s.broken} rule break${s.broken === 1 ? "" : "s"}</span>`);
+    if (s.limitDays.length) chips.push(`<span class="wr-flag red">⛔ ${s.limitDays.length} limit day${s.limitDays.length === 1 ? "" : "s"}</span>`);
+    s.tags.forEach(([tag, n]) => chips.push(`<span class="wr-flag amber">${esc(tag)}${n > 1 ? ` ×${n}` : ""}</span>`));
+    if (!chips.length) chips.push(s.count ? `<span class="wr-flag green">✓ Clean week</span>` : `<span class="wr-flag quiet">No trades</span>`);
+    return chips.join("");
+  }
+
+  function headerInner(w) {
     const r = state.reviews.get(w.ws);
-    const s = w.stats;
     const isCurrent = w.ws === thisWeek();
-    const chip = r ? `<span class="wr-chip done">✓ Reviewed</span>` : s.count ? `<span class="wr-chip todo">${isCurrent ? "In progress" : "Needs review"}</span>` : `<span class="wr-chip quiet">No trades</span>`;
-    const tone = s.total > 0.004 ? "up" : s.total < -0.004 ? "down" : "";
-    const stats = `<div class="wr-stats">
-      ${statCell("Net P&amp;L", esc(money(s.total)), `${s.count} trade${s.count === 1 ? "" : "s"}`, tone)}
-      ${statCell("Win rate", s.count ? `${s.winRate.toFixed(0)}%` : "—", `${s.wins}W · ${s.losses}L`)}
-      ${statCell("Green days", s.days ? `${s.green}/${s.days}` : "—", "days traded")}
-      ${statCell("Best trade", s.best ? esc(money(net(s.best))) : "—", s.best ? esc(`${s.best.symbol || ""} ${s.best.setup || ""}`.trim()) : "", s.best && net(s.best) > 0 ? "up" : "")}
-      ${statCell("Worst trade", s.worst ? esc(money(net(s.worst))) : "—", s.worst ? esc(`${s.worst.symbol || ""} ${s.worst.setup || ""}`.trim()) : "", s.worst && net(s.worst) < 0 ? "down" : "")}
-      ${statCell("Discipline flags", `${s.broken + (s.limitDays || 0)}`, [s.broken ? `${s.broken} rule break${s.broken === 1 ? "" : "s"}` : "", s.limitDays ? `${s.limitDays} limit day${s.limitDays === 1 ? "" : "s"}` : "", s.topMistake ? `Top: ${s.topMistake[0]}` : ""].filter(Boolean).map(esc).join(" · ") || "Clean week", s.broken + (s.limitDays || 0) ? "down" : "")}
-    </div>`;
     const rating = r?.rating || 0;
-    const answers = r ? `<div class="wr-answers">
-        ${r.worked ? `<div><span>What worked</span><p>${esc(r.worked)}</p></div>` : ""}
-        ${r.stop_doing ? `<div><span>Stop doing</span><p>${esc(r.stop_doing)}</p></div>` : ""}
-        ${r.focus ? `<div class="focus"><span>Focus for next week</span><p>${esc(r.focus)}</p></div>` : ""}
-      </div>` : "";
-    const form = `<div class="wr-form">
-        <label><span>✅ What worked this week?</span><textarea name="worked" rows="3" placeholder="Setups, timing, habits you want to keep…">${esc(r?.worked || "")}</textarea></label>
-        <label><span>🛑 What should I stop doing?</span><textarea name="stop_doing" rows="3" placeholder="Mistakes, forced trades, rule breaks…">${esc(r?.stop_doing || "")}</textarea></label>
-        <label><span>🎯 One focus for next week</span><textarea name="focus" rows="2" placeholder="One clear, checkable goal">${esc(r?.focus || "")}</textarea></label>
-        <div class="wr-rating-row"><span>Discipline this week</span><div class="wr-rating" data-rating="${rating}" role="radiogroup" aria-label="Discipline rating">${[1, 2, 3, 4, 5].map((n) => `<button type="button" role="radio" aria-checked="${n === rating}" data-rate="${n}" title="${["", "Poor", "Weak", "OK", "Good", "Excellent"][n]}">${n}</button>`).join("")}</div></div>
-        <div class="wr-actions"><span class="wr-status" aria-live="polite"></span><button type="button" class="wr-cancel" data-cancel>Cancel</button><button type="button" class="wr-save" data-save>${r ? "Update review" : "Save review"}</button></div>
-      </div>`;
-    return `<article class="goal-card wr-card ${expanded ? "open" : ""} ${isCurrent ? "current" : ""}" data-week="${w.ws}">
-      <header class="wr-head" data-toggle>
-        <div><p>${isCurrent ? "THIS WEEK" : w.ws === lastWeek() ? "LAST WEEK" : "WEEK OF"}</p><h3>${esc(weekLabel(w.ws))}</h3></div>
-        <div class="wr-head-right">${rating ? `<span class="wr-score" title="Discipline">${"●".repeat(rating)}<i>${"●".repeat(5 - rating)}</i></span>` : ""}${chip}<span class="wr-caret" aria-hidden="true">⌄</span></div>
-      </header>
-      ${stats}
-      ${expanded ? form : answers || (s.count ? `<button type="button" class="wr-start" data-toggle>${isCurrent ? "Start this week's review" : "Write this week's review"} →</button>` : "")}
-    </article>`;
+    const complete = r && (r.worked || r.stop_doing || r.focus);
+    const chip = complete ? `<span class="wr-chip done">✓ Reviewed</span>` : w.s.count ? `<span class="wr-chip todo">${isCurrent ? "In progress" : "Needs review"}</span>` : `<span class="wr-chip quiet">No trades</span>`;
+    return `<div><p>${isCurrent ? "THIS WEEK" : w.ws === lastWeek() ? "LAST WEEK" : "WEEK OF"}</p><h3>${esc(weekLabel(w.ws))}</h3></div>
+      <div class="wr-head-right">${rating ? `<span class="wr-score" title="Discipline ${rating}/5">${"★".repeat(rating)}<i>${"★".repeat(5 - rating)}</i></span>` : ""}${chip}<span class="wr-caret" aria-hidden="true">⌄</span></div>`;
+  }
+
+  function tradeRow(t) {
+    const tags = tagsOf(t);
+    const n = net(t);
+    const ok = t.rules_followed !== false;
+    return `<li class="wr-trade" data-trade="${esc(t.id)}">
+      <div class="wr-trade-main">
+        <span class="wr-trade-day">${esc(dateOf(t.trade_date).toLocaleDateString("en-US", { weekday: "short", day: "numeric" }))}</span>
+        <div class="wr-trade-name"><strong>${esc(t.symbol || "Trade")}</strong><small>${esc([t.setup, t.session].filter(Boolean).join(" · "))}</small></div>
+        <b class="${n > 0.004 ? "up" : n < -0.004 ? "down" : ""}">${esc(money(n))}</b>
+        <button type="button" class="wr-rules ${ok ? "ok" : "bad"}" data-rules aria-pressed="${ok}" title="Tap to switch">${ok ? "✓ Rules followed" : "✗ Rules broken"}</button>
+      </div>
+      <div class="wr-tags">
+        ${tagsOpen.has(String(t.id))
+          ? TAGS.concat(tags.filter((x) => !TAGS.includes(x))).map((tag) => `<button type="button" data-tag="${esc(tag)}" aria-pressed="${tags.includes(tag)}">${esc(tag)}</button>`).join("") + `<button type="button" class="wr-tag-toggle" data-tags-toggle>Done</button>`
+          : (tags.length ? tags.map((tag) => `<button type="button" data-tag="${esc(tag)}" aria-pressed="true" title="Tap to remove">${esc(tag)} ×</button>`).join("") : `<span class="wr-no-tags">No mistakes tagged</span>`) + `<button type="button" class="wr-tag-toggle" data-tags-toggle>+ Tag</button>`}
+      </div>
+    </li>`;
+  }
+
+  function cardInner(w, expanded) {
+    const r = state.reviews.get(w.ws) || {};
+    const s = w.s;
+    const tone = s.total > 0.004 ? "up" : s.total < -0.004 ? "down" : "";
+    const summary = `<div class="wr-summary">
+        ${dayStrip(s)}
+        <div class="wr-kpis">
+          <div><span>Net P&amp;L</span><strong class="${tone}">${esc(money(s.total))}</strong></div>
+          <div><span>Trades</span><strong>${s.count}</strong></div>
+          <div><span>Win rate</span><strong>${s.count ? `${s.winRate.toFixed(0)}%` : "—"}</strong></div>
+          <div><span>Green days</span><strong>${s.traded ? `${s.green}/${s.traded}` : "—"}</strong></div>
+        </div>
+      </div>
+      <div class="wr-flags-row"><span class="wr-flags-label">Discipline flags</span><div class="wr-flags">${flagChips(s)}</div>${s.count && !expanded ? `<button type="button" class="wr-link" data-open>Edit flags</button>` : ""}</div>`;
+    if (!expanded) {
+      const answers = r.worked || r.stop_doing || r.focus ? `<div class="wr-answers">
+          ${r.worked ? `<div><span>What worked</span><p>${esc(r.worked)}</p></div>` : ""}
+          ${r.stop_doing ? `<div><span>Stop doing</span><p>${esc(r.stop_doing)}</p></div>` : ""}
+          ${r.focus ? `<div class="focus"><span>Focus for next week</span><p>${esc(r.focus)}</p></div>` : ""}
+        </div>` : "";
+      return `<header class="wr-head" data-toggle>${headerInner(w)}</header>${summary}${answers}${s.count || answers ? `<button type="button" class="wr-start" data-open>${answers ? "Edit review" : w.ws === thisWeek() ? "Start this week's review" : "Write this week's review"} →</button>` : ""}`;
+    }
+    const sug = suggestions(s);
+    const field = (name, label, icon, rows, ph) => `<label class="wr-q"><span>${icon} ${label}</span>
+        <textarea name="${name}" rows="${rows}" placeholder="${ph}">${esc(r[name] || "")}</textarea>
+        ${sug[name].length ? `<div class="wr-sugs">${sug[name].map((x) => `<button type="button" data-sug="${name}" data-text="${esc(x)}">+ ${esc(x)}</button>`).join("")}</div>` : ""}
+      </label>`;
+    const rating = r.rating || 0;
+    return `<header class="wr-head" data-toggle>${headerInner(w)}</header>${summary}
+      <div class="wr-edit">
+        <div class="wr-review">
+          <h4>Your review <small>Tap a suggestion to add it, or write your own.</small></h4>
+          ${field("worked", "What worked this week?", "✅", 3, "Setups, timing, habits to keep…")}
+          ${field("stop_doing", "What should I stop doing?", "🛑", 3, "Mistakes, forced trades, rule breaks…")}
+          ${field("focus", "One focus for next week", "🎯", 2, "One clear, checkable goal")}
+          <div class="wr-rating-row"><span>Discipline score</span><div class="wr-rating" data-rating="${rating}" role="radiogroup" aria-label="Discipline score">${[1, 2, 3, 4, 5].map((n) => `<button type="button" role="radio" aria-checked="${n <= rating}" data-rate="${n}" title="${["", "Poor", "Weak", "OK", "Good", "Excellent"][n]}">★</button>`).join("")}<em>${["Tap to rate", "Poor", "Weak", "OK", "Good", "Excellent"][rating]}</em></div></div>
+        </div>
+        <div class="wr-discipline">
+          <h4>Trades &amp; flags <small class="wr-flag-status" aria-live="polite">Tap to update. Changes save to the trade.</small></h4>
+          ${w.list.length ? `<ul class="wr-trades">${w.list.map(tradeRow).join("")}</ul>` : `<p class="wr-empty">No trades this week.</p>`}
+        </div>
+      </div>
+      <footer class="wr-foot"><span class="wr-status" aria-live="polite">${state.reviews.has(w.ws) ? "Autosaves as you type" : "Autosaves as you type"}</span><button type="button" class="wr-done" data-close>Done</button></footer>`;
+  }
+
+  function cardHtml(w, expanded) {
+    return `<article class="wr-card ${expanded ? "open" : ""} ${w.ws === thisWeek() ? "current" : ""}" data-week="${w.ws}">${cardInner(w, expanded)}</article>`;
+  }
+
+  function weekOf(ws) { return weeks().find((w) => w.ws === ws); }
+  function rerenderCard(card) {
+    if (!card?.isConnected) return;
+    const w = weekOf(card.dataset.week);
+    if (!w) return;
+    const open = card.classList.contains("open");
+    // keep typed text if the form is open
+    const keep = open ? Object.fromEntries(["worked", "stop_doing", "focus"].map((n) => [n, card.querySelector(`[name="${n}"]`)?.value])) : null;
+    const scroll = card.querySelector(".wr-trades")?.scrollTop;
+    card.innerHTML = cardInner(w, open);
+    if (keep) Object.entries(keep).forEach(([n, v]) => { const el = card.querySelector(`[name="${n}"]`); if (el && v !== undefined) el.value = v; });
+    if (scroll) card.querySelector(".wr-trades").scrollTop = scroll;
+    refreshSummary();
+  }
+  function refreshHeader(card, ws) {
+    const w = weekOf(ws);
+    const head = card?.querySelector(".wr-head");
+    if (w && head) head.innerHTML = headerInner(w);
+  }
+
+  function summaryHtml(all) {
+    const withTrades = all.filter((w) => w.list.length && w.ws !== thisWeek());
+    const reviewed = [...state.reviews.values()].filter((r) => r.worked || r.stop_doing || r.focus).length;
+    const due = withTrades.filter((w) => { const r = state.reviews.get(w.ws); return !(r && (r.worked || r.stop_doing || r.focus)); });
+    let streak = 0;
+    for (const w of withTrades) { const r = state.reviews.get(w.ws); if (r && (r.worked || r.stop_doing || r.focus)) streak++; else break; }
+    const ratings = [...state.reviews.values()].map((r) => r.rating).filter(Boolean);
+    const avg = ratings.length ? ratings.reduce((a, n) => a + n, 0) / ratings.length : 0;
+    const next = due[0] || all.find((w) => w.ws === thisWeek() && w.list.length);
+    const lastFocus = [...state.reviews.values()].sort((a, b) => b.week_start.localeCompare(a.week_start)).find((r) => r.focus);
+    return `
+      <section class="wr-hero">
+        <div class="wr-hero-main">
+          <p>WEEKLY REVIEW</p>
+          <h2>${next ? (next.ws === thisWeek() ? "Wrap up this week" : `Review ${esc(weekLabel(next.ws))}`) : "You're all caught up"}</h2>
+          <span>${next ? `${next.s.count} trade${next.s.count === 1 ? "" : "s"} · ${esc(money(next.s.total))} · ${next.s.flags} flag${next.s.flags === 1 ? "" : "s"}. Three quick answers, saved as you type.` : "Every trading week has a review. Nice work."}</span>
+          ${next ? `<button type="button" class="wr-hero-cta" data-go="${next.ws}">Start review →</button>` : ""}
+        </div>
+        <div class="wr-hero-stats">
+          <div><strong>${reviewed}</strong><span>reviewed</span></div>
+          <div><strong>${all.filter((w) => w.list.length && !isDone(w.ws)).length}</strong><span>to review</span></div>
+          <div><strong>${streak}</strong><span>week streak</span></div>
+          <div><strong>${avg ? avg.toFixed(1) : "—"}</strong><span>avg discipline</span></div>
+        </div>
+      </section>
+      ${lastFocus ? `<div class="wr-focus-banner"><span>🎯 Your current focus</span><p>${esc(lastFocus.focus)}</p><small>From ${esc(weekLabel(lastFocus.week_start))}</small></div>` : ""}`;
+  }
+  function refreshSummary() {
+    const box = document.querySelector(".review-page .wr-top");
+    if (box) box.innerHTML = summaryHtml(weeks());
   }
 
   function setupHtml() {
-    return `<article class="goal-card wr-setup">
-      <span class="goal-type">One-time setup</span>
-      <h3>Turn on weekly reviews</h3>
-      <p class="backup-note">Weekly reviews need their own private table in your Greens Journal database so they're saved to your account and show up on every device. This takes about a minute:</p>
+    return `<article class="wr-card wr-setup">
+      <div class="wr-setup-in"><p class="wr-kicker">ONE-TIME SETUP</p><h3>Turn on weekly reviews</h3>
+      <p class="wr-muted">Weekly reviews need their own private table in your Greens Journal database so they save to your account. It takes about a minute:</p>
       <ol class="wr-steps">
-        <li>Open your <a href="https://supabase.com/dashboard/project/${PROJECT_REF}/sql/new" target="_blank" rel="noopener">Supabase SQL editor ↗</a> (sign in with the account that owns Greens Journal).</li>
-        <li>Click <strong>Copy setup code</strong> below, paste it into the editor, and press <strong>Run</strong>.</li>
+        <li>Open your <a href="https://supabase.com/dashboard/project/${PROJECT_REF}/sql/new" target="_blank" rel="noopener">Supabase SQL editor ↗</a>.</li>
+        <li>Click <strong>Copy setup code</strong>, paste it into the editor and press <strong>Run</strong>.</li>
         <li>Come back and click <strong>Check again</strong>.</li>
       </ol>
-      <p class="backup-note">It only creates the new table and its privacy rules. It doesn't touch your trades or anything else.</p>
-      <div class="wr-setup-actions"><button type="button" class="backup-primary" data-copy-sql>Copy setup code</button><button type="button" class="goal-edit" data-recheck>Check again</button><span class="wr-copied" aria-live="polite"></span></div>
-      <details class="wr-sql"><summary>Show the setup code</summary><pre>${esc(SETUP_SQL)}</pre></details>
+      <div class="wr-setup-actions"><button type="button" class="wr-hero-cta" data-copy-sql>Copy setup code</button><button type="button" class="wr-done" data-recheck>Check again</button><span class="wr-copied" aria-live="polite"></span></div>
+      <details class="wr-sql"><summary>Show the setup code</summary><pre>${esc(SETUP_SQL)}</pre></details></div>
     </article>`;
   }
 
   function render() {
-    const ws = document.querySelector(".workspace");
-    if (!ws || currentView !== VIEW) return;
-    ws.classList.add("review-active");
-    let page = ws.querySelector(".review-page");
+    const wsEl = document.querySelector(".workspace");
+    if (!wsEl || currentView !== VIEW) return;
+    wsEl.classList.add("review-active");
+    let page = wsEl.querySelector(".review-page");
     if (!page) {
       page = document.createElement("section");
       page.className = "review-page";
       page.addEventListener("click", onClick);
-      ws.appendChild(page);
+      page.addEventListener("input", onInput);
+      wsEl.appendChild(page);
     }
-    let body = "";
-    if (state.status === "loading" || state.status === "idle") body = `<div class="wr-loading">Loading your weeks…</div>`;
+    let body;
+    if (state.status === "loading" || state.status === "idle") body = `<div class="wr-loading"><i></i>Loading your weeks…</div>`;
     else if (state.status === "signed-out") body = `<div class="wr-loading">Sign in to see your weekly reviews.</div>`;
-    else if (state.status === "error") body = `<div class="wr-loading bad">Couldn't load reviews: ${esc(state.error)} <button type="button" class="goal-edit" data-recheck>Try again</button></div>`;
+    else if (state.status === "error") body = `<div class="wr-loading bad">Couldn't load reviews: ${esc(state.error)} <button type="button" class="wr-done" data-recheck>Try again</button></div>`;
     else if (state.status === "setup") body = setupHtml();
     else {
       const all = weeks();
-      const reviewed = all.filter((w) => state.reviews.has(w.ws)).length;
-      const withTrades = all.filter((w) => w.list.length && w.ws !== thisWeek());
-      const due = withTrades.filter((w) => !state.reviews.has(w.ws)).length;
       if (openWeek === null) {
         const lw = all.find((w) => w.ws === lastWeek());
-        openWeek = lw && lw.list.length && !state.reviews.has(lw.ws) ? lw.ws : "";
+        const r = lw && state.reviews.get(lw.ws);
+        openWeek = lw && lw.list.length && !(r && (r.worked || r.stop_doing || r.focus)) ? lw.ws : "";
       }
-      let streak = 0;
-      for (const w of all.filter((x) => x.ws !== thisWeek() && x.list.length)) { if (state.reviews.has(w.ws)) streak++; else break; }
-      const lastFocus = [...state.reviews.values()].sort((a, b) => b.week_start.localeCompare(a.week_start)).find((r) => r.focus);
-      const list = showAll ? all : all.slice(0, 8);
-      body = `
-        <section class="goals-summary" aria-label="Review summary">
-          <article><span>Weeks reviewed</span><strong>${reviewed}</strong><small>${withTrades.length} trading weeks so far</small></article>
-          <article><span>Waiting for review</span><strong>${due}</strong><small>${due ? "Past weeks with trades" : "You're all caught up"}</small></article>
-          <article><span>Review streak</span><strong>${streak}</strong><small>Weeks in a row</small></article>
-        </section>
-        ${lastFocus ? `<div class="wr-focus-banner"><span>🎯 Current focus</span><p>${esc(lastFocus.focus)}</p><small>From your review of ${esc(weekLabel(lastFocus.week_start))}</small></div>` : ""}
-        <section class="goals-list-header"><div><p>YOUR WEEKS</p><h2>Review each trading week</h2></div><button class="goal-refresh" data-recheck type="button">↻ Refresh</button></section>
-        <div class="wr-list">${list.map((w) => weekCard(w, w.ws === openWeek)).join("")}</div>
-        ${all.length > 8 ? `<button type="button" class="goal-edit wr-more" data-more>${showAll ? "Show fewer weeks" : `Show all ${all.length} weeks`}</button>` : ""}`;
+      const counts = {
+        all: all.length,
+        todo: all.filter((w) => w.list.length && !isDone(w.ws)).length,
+        done: all.filter((w) => isDone(w.ws)).length,
+      };
+      const filtered = all.filter((w) => filter === "all" || (filter === "todo" ? w.list.length && !isDone(w.ws) : isDone(w.ws)));
+      const list = showAll ? filtered : filtered.slice(0, 8);
+      const groups = [];
+      for (const w of list) {
+        const key = dateOf(addDays(w.ws, 3)).toLocaleDateString("en-US", { month: "long", year: "numeric" });
+        let g = groups[groups.length - 1];
+        if (!g || g.key !== key) { g = { key, weeks: [] }; groups.push(g); }
+        g.weeks.push(w);
+      }
+      const tab = (k, label) => `<button type="button" data-filter="${k}" aria-pressed="${filter === k}">${label}<b>${counts[k]}</b></button>`;
+      body = `<div class="wr-top">${summaryHtml(all)}</div>
+        <div class="wr-list-head"><div><p>YOUR WEEKS</p><h2>Every trading week</h2></div>
+          <div class="wr-tools"><div class="wr-tabs" role="group" aria-label="Filter weeks">${tab("all", "All")}${tab("todo", "To review")}${tab("done", "Reviewed")}</div><button class="wr-refresh" data-recheck type="button" title="Refresh">↻</button></div></div>
+        ${groups.length ? groups.map((g) => {
+          const tot = g.weeks.reduce((a, w) => a + w.s.total, 0);
+          const n = g.weeks.reduce((a, w) => a + w.s.count, 0);
+          return `<section class="wr-month"><div class="wr-month-head"><h3>${esc(g.key)}</h3><span>${n} trade${n === 1 ? "" : "s"} · <b class="${tot > 0.004 ? "up" : tot < -0.004 ? "down" : ""}">${esc(money(tot))}</b></span></div>
+            <div class="wr-list">${g.weeks.map((w) => cardHtml(w, w.ws === openWeek)).join("")}</div></section>`;
+        }).join("") : `<div class="wr-loading">${filter === "todo" ? "Nothing waiting. Every trading week is reviewed. ✓" : "No reviewed weeks yet. Start with the one at the top."}</div>`}
+        ${filtered.length > 8 ? `<button type="button" class="wr-done wr-more" data-more>${showAll ? "Show fewer weeks" : `Show all ${filtered.length} weeks`}</button>` : ""}`;
     }
-    page.innerHTML = `
-      <header class="goals-topbar"><div><p>TRADING JOURNAL</p><h1>Weekly review</h1></div></header>
-      <div class="goals-content">
-        <section class="goals-intro"><div><p>BETTER EVERY WEEK</p><h2>Look back. Adjust. Repeat.</h2><span>Three honest answers each weekend: what worked, what to stop, and one focus for next week. Your answers are saved alongside that week's numbers.</span></div></section>
-        ${body}
-      </div>`;
-    const card = page.querySelector(".wr-card.open");
-    card?.querySelector("textarea")?.focus({ preventScroll: true });
+    page.innerHTML = `<header class="goals-topbar"><div><p>TRADING JOURNAL</p><h1>Weekly review</h1></div></header><div class="goals-content wr-content">${body}</div>`;
+  }
+
+  function openCard(ws) {
+    flushAll();
+    openWeek = ws;
+    render();
+    const card = document.querySelector(`.wr-card[data-week="${ws}"]`);
+    card?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  function flushAll() {
+    for (const [ws, t] of timers) {
+      clearTimeout(t);
+      const card = document.querySelector(`.wr-card[data-week="${ws}"]`);
+      if (card) saveReview(ws, card);
+    }
+  }
+
+  function onInput(e) {
+    const card = e.target.closest(".wr-card.open");
+    if (card && e.target.matches("textarea")) queueSave(card.dataset.week, card);
   }
 
   function onClick(e) {
     const t = e.target;
     if (t.closest("[data-recheck]")) { load(); return; }
     if (t.closest("[data-more]")) { showAll = !showAll; render(); return; }
+    const go = t.closest("[data-go]");
+    if (go) { openCard(go.dataset.go); return; }
     if (t.closest("[data-copy-sql]")) {
       const note = document.querySelector(".wr-copied");
-      navigator.clipboard?.writeText(SETUP_SQL).then(() => { note.textContent = "Copied ✓ — paste it in the SQL editor and press Run"; }, () => { document.querySelector(".wr-sql").open = true; note.textContent = "Select the code below and copy it."; });
+      navigator.clipboard?.writeText(SETUP_SQL).then(() => { note.textContent = "Copied ✓ Paste it in the SQL editor and press Run."; }, () => { document.querySelector(".wr-sql").open = true; note.textContent = "Select the code below and copy it."; });
       return;
     }
+    const f0 = t.closest("[data-filter]");
+    if (f0) { flushAll(); filter = f0.dataset.filter; render(); return; }
     const card = t.closest(".wr-card");
-    if (!card) return;
+    if (!card || card.classList.contains("wr-setup")) return;
     const ws = card.dataset.week;
+
+    const sug = t.closest("[data-sug]");
+    if (sug) {
+      const ta = card.querySelector(`[name="${sug.dataset.sug}"]`);
+      const text = sug.dataset.text;
+      const lines = ta.value.split("\n").map((l) => l.replace(/^•\s*/, "").trim());
+      if (!lines.includes(text)) ta.value = (ta.value.trim() ? `${ta.value.trim()}\n` : "") + `• ${text}`;
+      sug.classList.add("used");
+      queueSave(ws, card, 300);
+      return;
+    }
     const rate = t.closest("[data-rate]");
     if (rate) {
       const group = card.querySelector("[data-rating]");
-      group.dataset.rating = rate.dataset.rate;
-      group.querySelectorAll("[data-rate]").forEach((b) => b.setAttribute("aria-checked", String(b === rate)));
+      const n = Number(rate.dataset.rate);
+      const next = Number(group.dataset.rating) === n ? 0 : n;
+      group.dataset.rating = String(next);
+      group.querySelectorAll("[data-rate]").forEach((b) => b.setAttribute("aria-checked", String(Number(b.dataset.rate) <= next)));
+      group.querySelector("em").textContent = ["Tap to rate", "Poor", "Weak", "OK", "Good", "Excellent"][next];
+      queueSave(ws, card, 200);
       return;
     }
-    if (t.closest("[data-save]")) { save(ws, card); return; }
-    if (t.closest("[data-cancel]")) { openWeek = ""; render(); return; }
-    if (t.closest("[data-toggle]") && !card.classList.contains("open")) { openWeek = ws; render(); card.scrollIntoView?.({ block: "nearest" }); }
-    else if (t.closest(".wr-head")) { openWeek = ""; render(); }
+    const row = t.closest("[data-trade]");
+    if (row && t.closest("[data-rules]")) {
+      const tr = state.trades.find((x) => String(x.id) === row.dataset.trade);
+      updateTrade(row.dataset.trade, { rules_followed: tr?.rules_followed === false }, card);
+      return;
+    }
+    if (row && t.closest("[data-tags-toggle]")) {
+      const id = row.dataset.trade;
+      if (tagsOpen.has(id)) tagsOpen.delete(id); else tagsOpen.add(id);
+      rerenderCard(card);
+      return;
+    }
+    const filt = t.closest("[data-filter]");
+    if (filt) { filter = filt.dataset.filter; render(); return; }
+    const tagBtn = t.closest("[data-tag]");
+    if (row && tagBtn) {
+      const tr = state.trades.find((x) => String(x.id) === row.dataset.trade);
+      const tags = tagsOf(tr || {});
+      const tag = tagBtn.dataset.tag;
+      const next = tags.includes(tag) ? tags.filter((x) => x !== tag) : [...tags, tag];
+      updateTrade(row.dataset.trade, { mistakes: next }, card);
+      return;
+    }
+    if (t.closest("[data-close]")) { flushAll(); openWeek = ""; render(); return; }
+    if (t.closest("[data-open]")) { openCard(ws); return; }
+    if (t.closest(".wr-head")) { if (card.classList.contains("open")) { flushAll(); openWeek = ""; render(); } else openCard(ws); }
   }
 
-  /* ---------- Navigation ---------- */
+  /* ---------- navigation ---------- */
   const icon = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4.5" width="16" height="15.5" rx="3"/><path d="M8 3v3M16 3v3M4 9.5h16M8.5 14.5l2.2 2.2 4.8-4.8"/></svg>';
   function deactivate() {
+    flushAll();
     currentView = "";
     const ws = document.querySelector(".workspace");
     ws?.classList.remove("review-active");
@@ -312,31 +551,30 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
     }
     if (currentView === VIEW) nav.querySelector(".review-nav-button")?.classList.add("active");
   }
+  window.addEventListener("beforeunload", flushAll);
 
-  /* ---------- Weekend reminder ---------- */
+  /* ---------- weekend reminder ---------- */
   async function maybeRemind() {
-    if (reminded || !client() || !document.querySelector(".sidebar")) return;
-    reminded = true;
+    if (!client() || !document.querySelector(".sidebar")) return;
     const now = new Date();
-    const dow = now.getDay(); // 0 Sun … 6 Sat
-    const weekend = dow === 6 || dow === 0 || (dow === 5 && now.getHours() >= 16) || dow === 1;
-    if (!weekend) return;
+    const dow = now.getDay();
+    if (!(dow === 6 || dow === 0 || dow === 1 || (dow === 5 && now.getHours() >= 16))) return;
     try { if (sessionStorage.getItem(REMIND_KEY)) return; } catch { /* ignore */ }
     const target = dow === 1 ? lastWeek() : thisWeek();
     try {
       const { data: sess } = await client().auth.getSession();
       if (!sess?.session) return;
-      const end = dateOf(target); end.setDate(end.getDate() + 6);
       const [tr, rv] = await Promise.all([
-        client().from("trades").select("id", { count: "exact", head: true }).gte("trade_date", target).lte("trade_date", isoOf(end)),
-        client().from(TABLE).select("id").eq("week_start", target).limit(1),
+        client().from("trades").select("id", { count: "exact", head: true }).gte("trade_date", target).lte("trade_date", addDays(target, 6)),
+        client().from(TABLE).select("worked,stop_doing,focus").eq("week_start", target).limit(1),
       ]);
-      if (rv.error || !tr.count || (rv.data && rv.data.length)) return;
+      const done = rv.data?.[0] && (rv.data[0].worked || rv.data[0].stop_doing || rv.data[0].focus);
+      if (rv.error || !tr.count || done) return;
       sessionStorage.setItem(REMIND_KEY, "1");
     } catch { return; }
     const el = document.createElement("div");
     el.className = "goals-toast backup-toast backup-reminder wr-reminder";
-    el.innerHTML = `<span>🗓</span><div><strong>Time for your weekly review</strong><small>${esc(weekLabel(target))} · takes 3 minutes</small></div><button type="button" class="backup-reminder-go">Review</button><button type="button" class="backup-reminder-close" aria-label="Dismiss">×</button>`;
+    el.innerHTML = `<span>🗓</span><div><strong>Time for your weekly review</strong><small>${esc(weekLabel(target))} · about 3 minutes</small></div><button type="button" class="backup-reminder-go">Review</button><button type="button" class="backup-reminder-close" aria-label="Dismiss">×</button>`;
     document.body.appendChild(el);
     el.querySelector(".backup-reminder-go").addEventListener("click", () => { el.remove(); openWeek = target; show(); });
     el.querySelector(".backup-reminder-close").addEventListener("click", () => el.remove());
