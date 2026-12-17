@@ -42,6 +42,8 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
   let focusChecks = {}; // { week_start: "yes" | "partly" | "no" }, saved in your account
   let uploader = null; // { ws, day, target: "analysis" | tradeId, files: [], busy, error }
   let tradeChartsAdded = false;
+  let confirmDel = ""; // chart key waiting for delete confirmation
+  const deleting = new Set();
   const ALLOWED = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
   const MAX_SIZE = 8 * 1024 * 1024;
   let openWeek = null;
@@ -180,12 +182,12 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
       (tc.data || []).forEach((c) => {
         const t = tradeById.get(String(c.trade_id));
         if (!t || !c.storage_path) return;
-        out.push({ key: `t${c.id}`, date: t.trade_date, bucket: "trade-charts", path: c.storage_path, kind: "Trade", label: `${t.symbol || "Trade"} ${money(net(t))}`, sub: [t.setup, t.session].filter(Boolean).join(" · "), file: c.file_name || "", tone: net(t) > 0 ? "up" : net(t) < 0 ? "down" : "", order: c.created_at || "" });
+        out.push({ id: c.id, key: `t${c.id}`, date: t.trade_date, bucket: "trade-charts", path: c.storage_path, kind: "Trade", label: `${t.symbol || "Trade"} ${money(net(t))}`, sub: [t.setup, t.session].filter(Boolean).join(" · "), file: c.file_name || "", tone: net(t) > 0 ? "up" : net(t) < 0 ? "down" : "", order: c.created_at || "" });
       });
       (ac.data || []).forEach((c) => {
         const a = anById.get(String(c.analysis_id));
         if (!a || !c.storage_path) return;
-        out.push({ key: `a${c.id}`, date: a.analysis_date, bucket: "analysis-charts", path: c.storage_path, kind: "Analysis", label: a.title || "Daily analysis", sub: a.market_bias ? `Bias: ${a.market_bias}` : "", file: c.file_name || "", tone: "", order: c.created_at || "" });
+        out.push({ id: c.id, key: `a${c.id}`, date: a.analysis_date, bucket: "analysis-charts", path: c.storage_path, kind: "Analysis", label: a.title || "Daily analysis", sub: a.market_bias ? `Bias: ${a.market_bias}` : "", file: c.file_name || "", tone: "", order: c.created_at || "" });
       });
       out.sort((x, y) => x.date.localeCompare(y.date) || x.kind.localeCompare(y.kind) || x.order.localeCompare(y.order));
       state.charts = out;
@@ -233,10 +235,15 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
       ${uploaderHtml(ws)}
       <div class="wr-charts-days">${[...byDay.entries()].map(([d, cs]) => `<div class="wr-chart-day">
           <span class="wr-chart-date">${esc(shortDate(d))}</span>
-          <div class="wr-shots">${cs.map((c) => `<button type="button" class="wr-shot" data-shot="${c.i}" title="${esc(`${c.kind}: ${c.label}`)}">
-              <img data-bucket="${esc(c.bucket)}" data-path="${esc(c.path)}" alt="${esc(`${c.kind} chart, ${shortDate(c.date)}`)}" loading="lazy" decoding="async">
-              <em class="${c.kind === "Trade" ? "k-trade" : "k-an"}">${c.kind}</em>
-            </button>`).join("")}</div>
+          <div class="wr-shots">${cs.map((c) => `<div class="wr-shot-wrap ${confirmDel === c.key ? "confirming" : ""} ${deleting.has(c.key) ? "deleting" : ""}">
+              <button type="button" class="wr-shot" data-shot="${c.i}" title="${esc(`${c.kind}: ${c.label}`)}">
+                <img data-bucket="${esc(c.bucket)}" data-path="${esc(c.path)}" alt="${esc(`${c.kind} chart, ${shortDate(c.date)}`)}" loading="lazy" decoding="async">
+                <em class="${c.kind === "Trade" ? "k-trade" : "k-an"}">${c.kind}</em>
+              </button>
+              <button type="button" class="wr-shot-del" data-del-chart="${esc(c.key)}" title="Delete chart" aria-label="Delete this chart">×</button>
+              ${confirmDel === c.key ? `<div class="wr-shot-confirm" role="alertdialog" aria-label="Delete chart?"><strong>Delete chart?</strong><small>Removed everywhere</small><div><button type="button" data-del-no>Cancel</button><button type="button" class="go" data-del-yes="${esc(c.key)}">Delete</button></div></div>` : ""}
+              ${deleting.has(c.key) ? `<div class="wr-shot-confirm"><strong>Deleting…</strong></div>` : ""}
+            </div>`).join("")}</div>
         </div>`).join("")}</div>
     </div>`;
   }
@@ -330,7 +337,7 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
         if (up.error) throw up.error;
         const { data: rec, error } = await client().from(table).insert({ [parentCol]: parentId, storage_path: path, file_name: f.file.name }).select("id,created_at").single();
         if (error) { await client().storage.from(bucket).remove([path]); throw error; }
-        state.charts.push({ key: `${kindLabel.kind[0].toLowerCase()}${rec.id}`, date: u.day, bucket, path, file: f.file.name, order: rec.created_at || new Date().toISOString(), ...kindLabel });
+        state.charts.push({ id: rec.id, key: `${kindLabel.kind[0].toLowerCase()}${rec.id}`, date: u.day, bucket, path, file: f.file.name, order: rec.created_at || new Date().toISOString(), ...kindLabel });
         signed.set(`${bucket}|${path}`, { url: f.preview, exp: Date.now() + 50 * 60000 });
         u.files.shift();
         done++;
@@ -346,6 +353,31 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
       u.busy = "";
       u.error = `Couldn't upload: ${e.message || e}`;
       rerenderWeek(u.ws);
+    }
+  }
+  async function deleteChart(key, card) {
+    const c = state.charts.find((x) => x.key === key);
+    if (!c || deleting.has(key)) return;
+    confirmDel = "";
+    deleting.add(key);
+    rerenderCard(card);
+    try {
+      const table = c.bucket === "trade-charts" ? "trade_charts" : "analysis_charts";
+      const rm = await client().storage.from(c.bucket).remove([c.path]);
+      if (rm.error) throw rm.error;
+      const { error } = await client().from(table).delete().eq("id", c.id);
+      if (error) throw error;
+      state.charts = state.charts.filter((x) => x.key !== key);
+      signed.delete(`${c.bucket}|${c.path}`);
+      if (c.bucket === "trade-charts") tradeChartsAdded = true; // calendar keeps its own copy of trade charts
+      window.dispatchEvent(new CustomEvent("gj:analyses-changed"));
+      toastMsg("Chart deleted", `${shortDate(c.date)} · ${c.kind === "Trade" ? c.label : "Daily analysis"}`);
+    } catch (e) {
+      toastMsg("Couldn't delete the chart", e.message || String(e));
+    } finally {
+      deleting.delete(key);
+      const fresh = card.isConnected ? card : document.querySelector(`.wr-card[data-week="${weekStart(c.date)}"]`);
+      rerenderCard(fresh);
     }
   }
   function toastMsg(title, detail) {
@@ -601,6 +633,54 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
     if (w && head) head.innerHTML = headerInner(w);
   }
 
+  /* ---------- week map (calendar-style overview) ---------- */
+  function weekMapHtml(all) {
+    const traded = all.filter((w) => w.list.length);
+    if (!traded.length) return "";
+    const byWs = new Map(all.map((w) => [w.ws, w]));
+    const monthOf = (ws) => { const d = dateOf(addDays(ws, 3)); return { y: d.getFullYear(), m: d.getMonth() }; }; // a week belongs to the month of its Thursday
+    const first = monthOf(traded[traded.length - 1].ws);
+    const nowM = monthOf(thisWeek());
+    const max = Math.max(1, ...traded.map((w) => Math.abs(w.s.total)));
+    const rows = [];
+    for (let y = nowM.y, m = nowM.m; y > first.y || (y === first.y && m >= first.m); m--) {
+      if (m < 0) { m = 11; y--; continue; }
+      // every Monday whose week's Thursday is in this month
+      const firstDay = new Date(y, m, 1, 12);
+      let ws = weekStart(isoOf(firstDay));
+      if (monthOf(ws).m !== m) ws = addDays(ws, 7);
+      const tiles = [];
+      while (monthOf(ws).m === m && monthOf(ws).y === y) {
+        if (ws > thisWeek()) break;
+        tiles.push(ws);
+        ws = addDays(ws, 7);
+      }
+      const weeksIn = tiles.map((x) => byWs.get(x)).filter((w) => w && w.list.length);
+      const tot = weeksIn.reduce((a, w) => a + w.s.total, 0);
+      rows.push(`<div class="wm-row">
+        <div class="wm-month"><strong>${new Date(y, m, 1).toLocaleDateString("en-US", { month: "short" })}</strong><span>${y}</span>${weeksIn.length ? `<b class="${tot > 0.004 ? "up" : tot < -0.004 ? "down" : ""}">${esc(shortMoney(tot))}</b>` : ""}</div>
+        <div class="wm-tiles">${tiles.map((x) => {
+          const w = byWs.get(x);
+          const a = dateOf(x), e = dateOf(addDays(x, 6));
+          const range = `${a.getDate()}–${e.getMonth() !== a.getMonth() ? e.toLocaleDateString("en-US", { month: "short", day: "numeric" }) : e.getDate()}`;
+          if (!w || !w.list.length) return `<div class="wm-tile empty" title="${esc(weekLabel(x))} · no trades"><span>${esc(range)}</span><b>—</b></div>`;
+          const v = w.s.total;
+          const k = Math.min(1, Math.abs(v) / max);
+          const tone = v > 0.004 ? "up" : v < -0.004 ? "down" : "flat";
+          const done = isDone(x), fc = focusChecks[x];
+          const marks = `${done ? `<i class="wm-done" title="Reviewed">✓</i>` : `<i class="wm-todo" title="Needs review"></i>`}${fc === "yes" ? `<i class="wm-focus" title="Focus kept">🎯</i>` : ""}`;
+          return `<button type="button" class="wm-tile ${tone} ${x === thisWeek() ? "now" : ""} ${x === openWeek ? "open" : ""}" style="--k:${(0.18 + k * 0.62).toFixed(2)}" data-go-week="${x}" title="${esc(`${weekLabel(x)} · ${money(v)} · ${w.s.count} trade${w.s.count === 1 ? "" : "s"}${done ? " · reviewed" : " · needs review"}`)}">
+            <span>${esc(range)}</span><b>${esc(shortMoney(v))}</b><small>${w.s.count}T</small><em>${marks}</em></button>`;
+        }).join("")}</div>
+      </div>`);
+    }
+    return `<section class="wr-map" aria-label="Week map">
+      <div class="wm-head"><div><p>WEEK MAP</p><h3>Pick a week</h3></div>
+        <div class="wm-legend"><span><i class="lg up"></i>Up week</span><span><i class="lg down"></i>Down week</span><span><i class="lg empty"></i>No trades</span><span><i class="wm-done">✓</i>Reviewed</span><span><i class="wm-todo"></i>To review</span></div></div>
+      <div class="wm-rows">${rows.join("")}</div>
+    </section>`;
+  }
+
   function summaryHtml(all) {
     const withTrades = all.filter((w) => w.list.length && w.ws !== thisWeek());
     const reviewed = [...state.reviews.values()].filter((r) => r.worked || r.stop_doing || r.focus).length;
@@ -630,7 +710,8 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
           <div><strong>${fcStat.total ? `${Math.round(fcStat.rate)}%` : "—"}</strong><span>follow-through</span></div>
         </div>
       </section>
-      ${lastFocus ? `<div class="wr-focus-banner"><span>🎯 Your current focus</span><p>${esc(lastFocus.focus)}</p><small>From ${esc(weekLabel(lastFocus.week_start))}</small></div>` : ""}`;
+      ${lastFocus ? `<div class="wr-focus-banner"><span>🎯 Your current focus</span><p>${esc(lastFocus.focus)}</p><small>From ${esc(weekLabel(lastFocus.week_start))}</small></div>` : ""}
+      ${weekMapHtml(all)}`;
   }
   function refreshSummary() {
     const box = document.querySelector(".review-page .wr-top");
@@ -733,6 +814,17 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
     const t = e.target;
     if (t.closest("[data-recheck]")) { load(); return; }
     if (t.closest("[data-more]")) { showAll = !showAll; render(); return; }
+    const gw = t.closest("[data-go-week]");
+    if (gw) {
+      const target = gw.dataset.goWeek;
+      const all = weeks();
+      const visible = all.filter((w) => filter === "all" || (filter === "todo" ? w.list.length && !isDone(w.ws) : isDone(w.ws)));
+      if (!visible.some((w) => w.ws === target)) filter = "all";
+      const idx = (filter === "all" ? all : visible).findIndex((w) => w.ws === target);
+      if (idx >= 8) showAll = true;
+      openCard(target);
+      return;
+    }
     const go = t.closest("[data-go]");
     if (go) { openCard(go.dataset.go); return; }
     if (t.closest("[data-copy-sql]")) {
@@ -764,6 +856,12 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
     }
     const fcBtn = t.closest("[data-fc]");
     if (fcBtn) { saveFocusCheck(ws, focusChecks[ws] === fcBtn.dataset.fc ? "" : fcBtn.dataset.fc, card); return; }
+    const delBtn = t.closest("[data-del-chart]");
+    if (delBtn) { confirmDel = confirmDel === delBtn.dataset.delChart ? "" : delBtn.dataset.delChart; rerenderCard(card); return; }
+    if (t.closest("[data-del-no]")) { confirmDel = ""; rerenderCard(card); return; }
+    const delYes = t.closest("[data-del-yes]");
+    if (delYes) { deleteChart(delYes.dataset.delYes, card); return; }
+    if (t.closest(".wr-shot-confirm")) return;
     const shot = t.closest("[data-shot]");
     if (shot) { openLightbox(ws, Number(shot.dataset.shot)); return; }
     const sug = t.closest("[data-sug]");
