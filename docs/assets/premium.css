@@ -157,3 +157,23 @@ html[data-theme="dark"] .day-cell.loss-day:not(.selected) { background: linear-g
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---------- Easier P&L entry (pnl-input.js) ---------- */
+.pnl-input-wrap { position: relative; }
+.pnl-input-wrap input { padding-left: 28px !important; font-variant-numeric: tabular-nums; font-weight: 650; }
+.pnl-sign-prefix { color: var(--muted); font-size: 13px; font-weight: 700; left: 13px; pointer-events: none; position: absolute; top: 50%; transform: translateY(-50%); }
+.pnl-field.is-win .pnl-sign-prefix { color: var(--green); }
+.pnl-field.is-loss .pnl-sign-prefix { color: var(--red); }
+.pnl-field.is-win .pnl-input-wrap input { border-color: color-mix(in srgb, var(--green) 55%, transparent) !important; background: color-mix(in srgb, var(--green) 6%, var(--card)) !important; color: var(--green) !important; }
+.pnl-field.is-loss .pnl-input-wrap input { border-color: color-mix(in srgb, var(--red) 55%, transparent) !important; background: color-mix(in srgb, var(--red) 6%, var(--card)) !important; color: var(--red) !important; }
+.pnl-field { position: relative; }
+.pnl-toggle { display: flex; gap: 3px; position: absolute; right: 0; top: -5px; background: color-mix(in srgb, var(--line) 55%, var(--card)); border-radius: 999px; padding: 2px; }
+.pnl-toggle button { background: transparent; border: 0; border-radius: 999px; color: var(--muted); cursor: pointer; font: inherit; font-size: 10px; font-weight: 700; line-height: 1; padding: 4px 9px; transition: background .15s, color .15s; }
+.pnl-toggle button:hover { color: var(--ink); }
+.pnl-toggle button[data-mode="win"][aria-pressed="true"] { background: var(--green); border-color: var(--green); color: #fff; }
+.pnl-toggle button[data-mode="loss"][aria-pressed="true"] { background: var(--red); border-color: var(--red); color: #fff; }
+html[data-theme="dark"] .pnl-toggle { background: #18261f; }
+html[data-theme="dark"] .pnl-toggle button[aria-pressed="true"] { color: #04120c; }
+
+/* Average R replaced by Avg win vs loss when no risk is entered */
+.metric-card.gj-hidden { display: none !important; }

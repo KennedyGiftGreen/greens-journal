@@ -10,6 +10,7 @@
   let loading = false;
   let lastLoad = 0;
   let modalOpen = false;
+  let allTrades = [];
 
   const money = (v, sign = true) => {
     const s = Math.abs(v).toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2 });
@@ -27,17 +28,19 @@
       const { data: sess } = await client().auth.getSession();
       if (!sess?.session) { stats = null; return; }
       const [tr, snap] = await Promise.all([
-        client().from("trades").select("trade_date,pnl,fees,rules_followed").order("trade_date", { ascending: true }).limit(10000),
+        client().from("trades").select("trade_date,pnl,fees,rules_followed,r_multiple").order("trade_date", { ascending: true }).limit(10000),
         client().from("account_balance_snapshots").select("balance_date,balance").order("balance_date", { ascending: false }).limit(1),
       ]);
       if (tr.error) throw tr.error;
-      stats = compute(tr.data || [], snap.data?.[0] || null);
+      allTrades = tr.data || [];
+      stats = compute(allTrades, snap.data?.[0] || null);
     } catch (error) {
       console.warn("Smart dashboard:", error);
     } finally {
       lastLoad = Date.now();
       loading = false;
       render();
+      upgradeAverageR();
     }
   }
 
@@ -80,7 +83,7 @@
   }
 
   function shownMonth() {
-    const h = document.querySelector(".calendar-toolbar h2")?.textContent?.trim() || "";
+    const h = [...document.querySelectorAll(".calendar-toolbar h2, .analytics-toolbar h2")].map((e) => e.textContent.trim()).find((t) => /^[A-Z][a-z]+ \d{4}$/.test(t)) || "";
     const [name, year] = h.split(" ");
     const m = MONTHS.indexOf(name);
     return m < 0 ? null : { y: Number(year), m };
@@ -171,6 +174,34 @@
     if (el._sig !== next) { el.innerHTML = next; el._sig = next; }
   }
 
+  /* Replace "Average R" (needs Risk entered on every trade) with Avg win vs avg loss,
+     unless trades in the month shown actually have an R multiple. */
+  function upgradeAverageR() {
+    const cards = [...document.querySelectorAll(".metric-card:not(.gj-winloss-card)")].filter((c) => c.querySelector(".metric-label span")?.textContent.trim() === "Average R");
+    const cur = shownMonth();
+    for (const card of cards) {
+      let mine = card.nextElementSibling?.classList.contains("gj-winloss-card") ? card.nextElementSibling : null;
+      if (!cur || !stats) { card.classList.remove("gj-hidden"); mine?.remove(); continue; }
+      const prefix = `${cur.y}-${String(cur.m + 1).padStart(2, "0")}`;
+      const month = allTrades.filter((t) => String(t.trade_date).startsWith(prefix));
+      if (month.some((t) => t.r_multiple !== null && t.r_multiple !== undefined && Number(t.r_multiple) !== 0)) {
+        card.classList.remove("gj-hidden"); mine?.remove(); continue;
+      }
+      const nets = month.map((t) => (Number(t.pnl) || 0) - (Number(t.fees) || 0));
+      const w = nets.filter((n) => n > 0), l = nets.filter((n) => n < 0);
+      const avgW = w.length ? w.reduce((a, b) => a + b, 0) / w.length : 0;
+      const avgL = l.length ? Math.abs(l.reduce((a, b) => a + b, 0) / l.length) : 0;
+      const ratio = avgW && avgL ? avgW / avgL : null;
+      const value = ratio === null ? (w.length && !l.length ? "No losses" : "—") : `${ratio.toFixed(2)} : 1`;
+      const cls = ratio === null ? "" : ratio >= 1 ? "positive" : "negative";
+      const detail = month.length ? `Avg win ${money(avgW)} · Avg loss ${avgL ? money(-avgL) : "$0.00"}` : "No trades this month";
+      const body = `<div class="metric-label"><span title="How big your average winning trade is compared with your average losing trade. Above 1 : 1 means your wins are bigger than your losses.">Avg win vs loss</span></div><strong class="${cls}">${esc(value)}</strong><small>${esc(detail)}</small>`;
+      if (!mine) { mine = document.createElement("article"); mine.className = "metric-card gj-winloss-card"; card.after(mine); }
+      if (mine._sig !== body) { mine.innerHTML = body; mine._sig = body; }
+      card.classList.add("gj-hidden");
+    }
+  }
+
   let queued = false;
   function sync() {
     const open = !!document.querySelector(".trade-modal, .capital-modal, [role=dialog]");
@@ -178,6 +209,7 @@
     modalOpen = open;
     if (!stats) load();
     render();
+    upgradeAverageR();
     // Colour profitable week totals green (losing weeks are already red).
     document.querySelectorAll(".week-total:not(.negative)").forEach((w) => {
       w.classList.toggle("positive", (w.querySelector("strong")?.textContent || "").trim().startsWith("+"));
