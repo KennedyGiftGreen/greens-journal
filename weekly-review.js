@@ -42,6 +42,8 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
   let focusChecks = {}; // { week_start: "yes" | "partly" | "no" }, saved in your account
   let uploader = null; // { ws, day, target: "analysis" | tradeId, files: [], busy, error }
   let tradeChartsAdded = false;
+  let confirmDel = ""; // chart key waiting for delete confirmation
+  const deleting = new Set();
   const ALLOWED = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
   const MAX_SIZE = 8 * 1024 * 1024;
   let openWeek = null;
@@ -180,12 +182,12 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
       (tc.data || []).forEach((c) => {
         const t = tradeById.get(String(c.trade_id));
         if (!t || !c.storage_path) return;
-        out.push({ key: `t${c.id}`, date: t.trade_date, bucket: "trade-charts", path: c.storage_path, kind: "Trade", label: `${t.symbol || "Trade"} ${money(net(t))}`, sub: [t.setup, t.session].filter(Boolean).join(" · "), file: c.file_name || "", tone: net(t) > 0 ? "up" : net(t) < 0 ? "down" : "", order: c.created_at || "" });
+        out.push({ id: c.id, key: `t${c.id}`, date: t.trade_date, bucket: "trade-charts", path: c.storage_path, kind: "Trade", label: `${t.symbol || "Trade"} ${money(net(t))}`, sub: [t.setup, t.session].filter(Boolean).join(" · "), file: c.file_name || "", tone: net(t) > 0 ? "up" : net(t) < 0 ? "down" : "", order: c.created_at || "" });
       });
       (ac.data || []).forEach((c) => {
         const a = anById.get(String(c.analysis_id));
         if (!a || !c.storage_path) return;
-        out.push({ key: `a${c.id}`, date: a.analysis_date, bucket: "analysis-charts", path: c.storage_path, kind: "Analysis", label: a.title || "Daily analysis", sub: a.market_bias ? `Bias: ${a.market_bias}` : "", file: c.file_name || "", tone: "", order: c.created_at || "" });
+        out.push({ id: c.id, key: `a${c.id}`, date: a.analysis_date, bucket: "analysis-charts", path: c.storage_path, kind: "Analysis", label: a.title || "Daily analysis", sub: a.market_bias ? `Bias: ${a.market_bias}` : "", file: c.file_name || "", tone: "", order: c.created_at || "" });
       });
       out.sort((x, y) => x.date.localeCompare(y.date) || x.kind.localeCompare(y.kind) || x.order.localeCompare(y.order));
       state.charts = out;
@@ -233,10 +235,15 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
       ${uploaderHtml(ws)}
       <div class="wr-charts-days">${[...byDay.entries()].map(([d, cs]) => `<div class="wr-chart-day">
           <span class="wr-chart-date">${esc(shortDate(d))}</span>
-          <div class="wr-shots">${cs.map((c) => `<button type="button" class="wr-shot" data-shot="${c.i}" title="${esc(`${c.kind}: ${c.label}`)}">
-              <img data-bucket="${esc(c.bucket)}" data-path="${esc(c.path)}" alt="${esc(`${c.kind} chart, ${shortDate(c.date)}`)}" loading="lazy" decoding="async">
-              <em class="${c.kind === "Trade" ? "k-trade" : "k-an"}">${c.kind}</em>
-            </button>`).join("")}</div>
+          <div class="wr-shots">${cs.map((c) => `<div class="wr-shot-wrap ${confirmDel === c.key ? "confirming" : ""} ${deleting.has(c.key) ? "deleting" : ""}">
+              <button type="button" class="wr-shot" data-shot="${c.i}" title="${esc(`${c.kind}: ${c.label}`)}">
+                <img data-bucket="${esc(c.bucket)}" data-path="${esc(c.path)}" alt="${esc(`${c.kind} chart, ${shortDate(c.date)}`)}" loading="lazy" decoding="async">
+                <em class="${c.kind === "Trade" ? "k-trade" : "k-an"}">${c.kind}</em>
+              </button>
+              <button type="button" class="wr-shot-del" data-del-chart="${esc(c.key)}" title="Delete chart" aria-label="Delete this chart">×</button>
+              ${confirmDel === c.key ? `<div class="wr-shot-confirm" role="alertdialog" aria-label="Delete chart?"><strong>Delete chart?</strong><small>Removed everywhere</small><div><button type="button" data-del-no>Cancel</button><button type="button" class="go" data-del-yes="${esc(c.key)}">Delete</button></div></div>` : ""}
+              ${deleting.has(c.key) ? `<div class="wr-shot-confirm"><strong>Deleting…</strong></div>` : ""}
+            </div>`).join("")}</div>
         </div>`).join("")}</div>
     </div>`;
   }
@@ -330,7 +337,7 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
         if (up.error) throw up.error;
         const { data: rec, error } = await client().from(table).insert({ [parentCol]: parentId, storage_path: path, file_name: f.file.name }).select("id,created_at").single();
         if (error) { await client().storage.from(bucket).remove([path]); throw error; }
-        state.charts.push({ key: `${kindLabel.kind[0].toLowerCase()}${rec.id}`, date: u.day, bucket, path, file: f.file.name, order: rec.created_at || new Date().toISOString(), ...kindLabel });
+        state.charts.push({ id: rec.id, key: `${kindLabel.kind[0].toLowerCase()}${rec.id}`, date: u.day, bucket, path, file: f.file.name, order: rec.created_at || new Date().toISOString(), ...kindLabel });
         signed.set(`${bucket}|${path}`, { url: f.preview, exp: Date.now() + 50 * 60000 });
         u.files.shift();
         done++;
@@ -348,6 +355,31 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
       rerenderWeek(u.ws);
     }
   }
+  async function deleteChart(key, card) {
+    const c = state.charts.find((x) => x.key === key);
+    if (!c || deleting.has(key)) return;
+    confirmDel = "";
+    deleting.add(key);
+    rerenderCard(card);
+    try {
+      const table = c.bucket === "trade-charts" ? "trade_charts" : "analysis_charts";
+      const rm = await client().storage.from(c.bucket).remove([c.path]);
+      if (rm.error) throw rm.error;
+      const { error } = await client().from(table).delete().eq("id", c.id);
+      if (error) throw error;
+      state.charts = state.charts.filter((x) => x.key !== key);
+      signed.delete(`${c.bucket}|${c.path}`);
+      if (c.bucket === "trade-charts") tradeChartsAdded = true; // calendar keeps its own copy of trade charts
+      window.dispatchEvent(new CustomEvent("gj:analyses-changed"));
+      toastMsg("Chart deleted", `${shortDate(c.date)} · ${c.kind === "Trade" ? c.label : "Daily analysis"}`);
+    } catch (e) {
+      toastMsg("Couldn't delete the chart", e.message || String(e));
+    } finally {
+      deleting.delete(key);
+      const fresh = card.isConnected ? card : document.querySelector(`.wr-card[data-week="${weekStart(c.date)}"]`);
+      rerenderCard(fresh);
+    }
+  }
   function toastMsg(title, detail) {
     const el = document.createElement("div");
     el.className = "goals-toast backup-toast";
@@ -362,39 +394,10 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
     if (files.length) { e.preventDefault(); addFiles(files); }
   });
 
-  /* lightbox */
+  /* lightbox: the shared chart viewer (chart-viewer.js) */
   function openLightbox(ws, index) {
-    const list = chartsOf(ws);
-    if (!list.length) return;
-    let i = Math.max(0, Math.min(index, list.length - 1));
-    document.querySelector(".wr-lightbox")?.remove();
-    const box = document.createElement("div");
-    box.className = "wr-lightbox";
-    box.setAttribute("role", "dialog");
-    box.setAttribute("aria-modal", "true");
-    const show = async () => {
-      const c = list[i];
-      box.innerHTML = `<div class="wr-lb-top"><div><em class="${c.kind === "Trade" ? "k-trade" : "k-an"}">${c.kind}</em><strong>${esc(shortDate(c.date))} · <span class="${c.tone}">${esc(c.label)}</span></strong><small>${esc(c.sub)}${c.file ? ` · ${esc(c.file)}` : ""}</small></div>
-          <div class="wr-lb-actions"><span>${i + 1} / ${list.length}</span><a class="wr-lb-open" target="_blank" rel="noopener">Open full size ↗</a><button type="button" class="wr-lb-close" aria-label="Close">×</button></div></div>
-        <div class="wr-lb-stage">${list.length > 1 ? `<button type="button" class="wr-lb-nav prev" aria-label="Previous chart">‹</button>` : ""}<img data-bucket="${esc(c.bucket)}" data-path="${esc(c.path)}" alt="${esc(`${c.kind} chart`)}">${list.length > 1 ? `<button type="button" class="wr-lb-nav next" aria-label="Next chart">›</button>` : ""}</div>
-        <div class="wr-lb-strip">${list.map((x, j) => `<button type="button" data-j="${j}" class="${j === i ? "on" : ""}"><img data-bucket="${esc(x.bucket)}" data-path="${esc(x.path)}" alt=""></button>`).join("")}</div>`;
-      await hydrateImages(box);
-      const main = box.querySelector(".wr-lb-stage img");
-      box.querySelector(".wr-lb-open").href = main.src || "#";
-      box.querySelector(".wr-lb-strip .on")?.scrollIntoView({ block: "nearest", inline: "center" });
-    };
-    const go = (d) => { i = (i + d + list.length) % list.length; show(); };
-    const close = () => { box.remove(); document.removeEventListener("keydown", onKey); };
-    const onKey = (e) => { if (e.key === "Escape") close(); else if (e.key === "ArrowRight") go(1); else if (e.key === "ArrowLeft") go(-1); };
-    box.addEventListener("click", (e) => {
-      if (e.target.closest(".wr-lb-close") || e.target === box || e.target.classList.contains("wr-lb-stage")) close();
-      else if (e.target.closest(".wr-lb-nav.prev")) go(-1);
-      else if (e.target.closest(".wr-lb-nav.next")) go(1);
-      else { const j = e.target.closest("[data-j]"); if (j) { i = Number(j.dataset.j); show(); } }
-    });
-    document.addEventListener("keydown", onKey);
-    document.body.appendChild(box);
-    show();
+    const list = chartsOf(ws).map((c) => ({ ...c, url: (signed.get(`${c.bucket}|${c.path}`)?.exp || 0) > Date.now() ? signed.get(`${c.bucket}|${c.path}`).url : "" }));
+    window.greensJournalChartViewer?.open(list, index);
   }
 
   function weeks() {
@@ -793,6 +796,12 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
     }
     const fcBtn = t.closest("[data-fc]");
     if (fcBtn) { saveFocusCheck(ws, focusChecks[ws] === fcBtn.dataset.fc ? "" : fcBtn.dataset.fc, card); return; }
+    const delBtn = t.closest("[data-del-chart]");
+    if (delBtn) { confirmDel = confirmDel === delBtn.dataset.delChart ? "" : delBtn.dataset.delChart; rerenderCard(card); return; }
+    if (t.closest("[data-del-no]")) { confirmDel = ""; rerenderCard(card); return; }
+    const delYes = t.closest("[data-del-yes]");
+    if (delYes) { deleteChart(delYes.dataset.delYes, card); return; }
+    if (t.closest(".wr-shot-confirm")) return;
     const shot = t.closest("[data-shot]");
     if (shot) { openLightbox(ws, Number(shot.dataset.shot)); return; }
     const sug = t.closest("[data-sug]");
