@@ -348,7 +348,7 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
     const complete = r && (r.worked || r.stop_doing || r.focus);
     const chip = complete ? `<span class="wr-chip done">✓ Reviewed</span>` : w.s.count ? `<span class="wr-chip todo">${isCurrent ? "In progress" : "Needs review"}</span>` : `<span class="wr-chip quiet">No trades</span>`;
     return `<div><p>${isCurrent ? "THIS WEEK" : w.ws === lastWeek() ? "LAST WEEK" : "WEEK OF"}</p><h3>${esc(weekLabel(w.ws))}</h3></div>
-      <div class="wr-head-right">${rating ? `<span class="wr-score" title="Discipline ${rating}/5">${"★".repeat(rating)}<i>${"★".repeat(5 - rating)}</i></span>` : ""}${chip}<span class="wr-caret" aria-hidden="true">⌄</span></div>`;
+      <div class="wr-head-right">${rating ? `<span class="wr-score" title="Discipline ${rating}/5">${"★".repeat(rating)}<i>${"★".repeat(5 - rating)}</i></span>` : ""}${chip}<button type="button" class="wr-caret" aria-label="${state.reviews && openWeek === w.ws ? "Collapse week" : "Expand week"}" aria-expanded="${openWeek === w.ws}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 9.5 12 15l5.5-5.5"/></svg></button></div>`;
   }
 
   function tradeRow(t) {

@@ -392,8 +392,14 @@ html[data-theme="dark"] .wr-card { background: linear-gradient(180deg, #0e1814, 
 .wr-head p { color: var(--muted); font-size: 10px; font-weight: 700; letter-spacing: .14em; margin: 0; }
 .wr-head h3 { font-size: 17px; font-weight: 650; letter-spacing: -.02em; margin: 2px 0 0; }
 .wr-head-right { align-items: center; display: flex; gap: 10px; }
-.wr-caret { color: var(--muted); font-size: 16px; transition: transform .2s; }
-.wr-card.open .wr-caret { transform: rotate(180deg); }
+.wr-caret { align-items: center; background: linear-gradient(180deg, var(--card), color-mix(in srgb, var(--bg) 60%, var(--card))); border: 1px solid var(--p-hair); border-radius: 50%; box-shadow: 0 1px 2px rgba(12, 21, 18, .06), inset 0 1px 0 rgba(255, 255, 255, .6); color: var(--muted); cursor: pointer; display: inline-flex; flex: 0 0 auto; height: 32px; justify-content: center; padding: 0; transition: background .2s, border-color .2s, color .2s, box-shadow .2s, transform .15s; width: 32px; }
+.wr-caret svg { fill: none; height: 16px; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 2.2; transition: transform .25s cubic-bezier(.2, .8, .2, 1); width: 16px; }
+.wr-head:hover .wr-caret, .wr-caret:focus-visible { border-color: color-mix(in srgb, var(--green) 45%, transparent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--green) 10%, transparent), 0 6px 14px -6px color-mix(in srgb, var(--green) 50%, transparent); color: var(--green); }
+.wr-caret:active { transform: scale(.94); }
+.wr-card.open .wr-caret { background: var(--p-emerald); border-color: transparent; box-shadow: 0 6px 16px -6px rgba(5, 150, 105, .6), inset 0 1px 0 rgba(255, 255, 255, .25); color: #fff; }
+.wr-card.open .wr-caret svg { transform: rotate(180deg); }
+html[data-theme="dark"] .wr-caret { background: linear-gradient(180deg, #15221d, #0f1915); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .05); }
+html[data-theme="dark"] .wr-card.open .wr-caret { background: var(--p-emerald); color: #04120c; }
 .wr-chip { border-radius: 999px; font-size: 10.5px; font-weight: 700; padding: 4px 10px; white-space: nowrap; }
 .wr-chip.done { background: color-mix(in srgb, var(--green) 13%, transparent); color: var(--green); }
 .wr-chip.todo { background: color-mix(in srgb, #f59e0b 15%, transparent); color: #b45309; }
@@ -558,3 +564,4 @@ html[data-theme="dark"] .wr-tags button[aria-pressed="true"] { color: #fbbf24; }
 .wr-lb-strip button.on { border-color: #10b981; opacity: 1; }
 .wr-lb-strip img { height: 100%; object-fit: cover; width: 100%; }
 @media (max-width: 640px) { .wr-shot { height: 70px; width: 108px; } .wr-lb-stage { padding: 0 8px; } .wr-lb-nav { height: 38px; width: 38px; } .wr-lb-top { flex-wrap: wrap; } }
+.wr-card { scroll-margin-top: 110px; }
