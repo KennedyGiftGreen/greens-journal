@@ -218,7 +218,8 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
       if (!map.has(ws)) map.set(ws, []);
       map.get(ws).push(t);
     }
-    for (const ws of [thisWeek(), lastWeek(), ...state.reviews.keys(), ...state.charts.map((c) => weekStart(c.date))]) if (!map.has(ws)) map.set(ws, []);
+    // Only weeks with trades are listed. A week that already has a written review stays, so no review is ever hidden.
+    for (const [ws, r] of state.reviews) if (!map.has(ws) && (r.worked || r.stop_doing || r.focus)) map.set(ws, []);
     return [...map.entries()].sort((a, b) => b[0].localeCompare(a[0])).map(([ws, list]) => ({ ws, list, s: statsOf(ws, list) }));
   }
 
