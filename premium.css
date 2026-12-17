@@ -821,3 +821,10 @@ html[data-theme="dark"] .ta-card { background: #0f1915; }
 .trade-modal .gj-hidden-field { display: none !important; }
 .ta-panel .ta-head h3 small { color: var(--muted); font-size: 11.5px; font-weight: 600; margin-left: 6px; }
 .ta-panel .ta-check { margin-top: 2px; }
+
+/* Daily analysis page: chart thumbnails like the Calendar / Weekly review */
+.analysis-chart-grid.gj-shots-grid { display: flex !important; flex-wrap: wrap; gap: 10px; grid-template-columns: none !important; }
+.analysis-chart-grid .gj-an-shot { aspect-ratio: auto !important; display: block !important; flex: 0 0 auto; height: 128px !important; min-height: 0 !important; padding: 0 !important; width: 204px !important; }
+.analysis-chart-grid .gj-an-shot img { border: 0 !important; border-radius: 0 !important; height: 100% !important; object-fit: cover; width: 100% !important; }
+.analysis-chart-grid .gj-an-shot > span { display: none !important; }
+@media (max-width: 640px) { .analysis-chart-grid .gj-an-shot { height: 92px !important; width: calc(50% - 5px) !important; } }
