@@ -362,39 +362,10 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
     if (files.length) { e.preventDefault(); addFiles(files); }
   });
 
-  /* lightbox */
+  /* lightbox: the shared chart viewer (chart-viewer.js) */
   function openLightbox(ws, index) {
-    const list = chartsOf(ws);
-    if (!list.length) return;
-    let i = Math.max(0, Math.min(index, list.length - 1));
-    document.querySelector(".wr-lightbox")?.remove();
-    const box = document.createElement("div");
-    box.className = "wr-lightbox";
-    box.setAttribute("role", "dialog");
-    box.setAttribute("aria-modal", "true");
-    const show = async () => {
-      const c = list[i];
-      box.innerHTML = `<div class="wr-lb-top"><div><em class="${c.kind === "Trade" ? "k-trade" : "k-an"}">${c.kind}</em><strong>${esc(shortDate(c.date))} · <span class="${c.tone}">${esc(c.label)}</span></strong><small>${esc(c.sub)}${c.file ? ` · ${esc(c.file)}` : ""}</small></div>
-          <div class="wr-lb-actions"><span>${i + 1} / ${list.length}</span><a class="wr-lb-open" target="_blank" rel="noopener">Open full size ↗</a><button type="button" class="wr-lb-close" aria-label="Close">×</button></div></div>
-        <div class="wr-lb-stage">${list.length > 1 ? `<button type="button" class="wr-lb-nav prev" aria-label="Previous chart">‹</button>` : ""}<img data-bucket="${esc(c.bucket)}" data-path="${esc(c.path)}" alt="${esc(`${c.kind} chart`)}">${list.length > 1 ? `<button type="button" class="wr-lb-nav next" aria-label="Next chart">›</button>` : ""}</div>
-        <div class="wr-lb-strip">${list.map((x, j) => `<button type="button" data-j="${j}" class="${j === i ? "on" : ""}"><img data-bucket="${esc(x.bucket)}" data-path="${esc(x.path)}" alt=""></button>`).join("")}</div>`;
-      await hydrateImages(box);
-      const main = box.querySelector(".wr-lb-stage img");
-      box.querySelector(".wr-lb-open").href = main.src || "#";
-      box.querySelector(".wr-lb-strip .on")?.scrollIntoView({ block: "nearest", inline: "center" });
-    };
-    const go = (d) => { i = (i + d + list.length) % list.length; show(); };
-    const close = () => { box.remove(); document.removeEventListener("keydown", onKey); };
-    const onKey = (e) => { if (e.key === "Escape") close(); else if (e.key === "ArrowRight") go(1); else if (e.key === "ArrowLeft") go(-1); };
-    box.addEventListener("click", (e) => {
-      if (e.target.closest(".wr-lb-close") || e.target === box || e.target.classList.contains("wr-lb-stage")) close();
-      else if (e.target.closest(".wr-lb-nav.prev")) go(-1);
-      else if (e.target.closest(".wr-lb-nav.next")) go(1);
-      else { const j = e.target.closest("[data-j]"); if (j) { i = Number(j.dataset.j); show(); } }
-    });
-    document.addEventListener("keydown", onKey);
-    document.body.appendChild(box);
-    show();
+    const list = chartsOf(ws).map((c) => ({ ...c, url: (signed.get(`${c.bucket}|${c.path}`)?.exp || 0) > Date.now() ? signed.get(`${c.bucket}|${c.path}`).url : "" }));
+    window.greensJournalChartViewer?.open(list, index);
   }
 
   function weeks() {
