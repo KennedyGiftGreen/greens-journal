@@ -263,6 +263,7 @@
     queued = true;
     requestAnimationFrame(() => { queued = false; sync(); });
   }).observe(document.documentElement, { childList: true, subtree: true });
+  window.addEventListener("gj:trades-changed", () => load(true));
   document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
   setInterval(() => { if (!document.hidden) renderBanner(); }, 60000); // roll over at midnight
   sync();

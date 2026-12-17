@@ -379,6 +379,7 @@
     queued = true;
     requestAnimationFrame(() => { queued = false; sync(); });
   }).observe(document.documentElement, { childList: true, subtree: true });
+  window.addEventListener("gj:trades-changed", () => load(true));
   document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
   sync();
 })();
