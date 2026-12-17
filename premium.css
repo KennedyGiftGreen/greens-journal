@@ -666,3 +666,67 @@ html[data-theme="dark"] .wr-uploader { background: #0a120f; }
 .wr-shot-confirm button.go { background: var(--red); border-color: transparent; color: #fff; }
 .wr-shot-wrap.confirming .wr-shot-del { display: none; }
 .wr-shot-wrap.deleting .wr-shot { opacity: .35; }
+
+/* Weekly review: week map */
+.wr-map { background: var(--card); border: 1px solid var(--p-hair); border-radius: 18px; box-shadow: var(--p-shadow); margin: 0 0 26px; padding: 16px 18px 14px; }
+html[data-theme="dark"] .wr-map { background: linear-gradient(180deg, #0e1814, #0b1310); }
+.wm-head { align-items: flex-end; display: flex; flex-wrap: wrap; gap: 8px 16px; justify-content: space-between; margin-bottom: 12px; }
+.wm-head p { color: var(--green); font-size: 10px; font-weight: 700; letter-spacing: .16em; margin: 0; }
+.wm-head h3 { font-size: 17px; font-weight: 650; letter-spacing: -.02em; margin: 2px 0 0; }
+.wm-legend { align-items: center; color: var(--muted); display: flex; flex-wrap: wrap; font-size: 11px; font-weight: 600; gap: 12px; }
+.wm-legend span { align-items: center; display: inline-flex; gap: 5px; }
+.wm-legend .lg { border-radius: 4px; display: inline-block; height: 11px; width: 16px; }
+.wm-legend .lg.up { background: color-mix(in srgb, var(--green) 55%, transparent); }
+.wm-legend .lg.down { background: color-mix(in srgb, var(--red) 55%, transparent); }
+.wm-legend .lg.empty { background: color-mix(in srgb, var(--line) 70%, transparent); }
+.wm-rows { display: grid; gap: 8px; }
+.wm-row { align-items: center; display: grid; gap: 12px; grid-template-columns: 86px 1fr; }
+.wm-month { display: grid; grid-template-columns: auto 1fr; column-gap: 5px; line-height: 1.15; }
+.wm-month strong { font-size: 13px; font-weight: 700; }
+.wm-month span { color: var(--muted); font-size: 11px; align-self: end; }
+.wm-month b { font-size: 11px; font-variant-numeric: tabular-nums; grid-column: 1 / -1; }
+.wm-month b.up { color: var(--green); } .wm-month b.down { color: var(--red); }
+.wm-tiles { display: grid; gap: 8px; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.wm-tile { align-items: flex-start; border: 1px solid var(--p-hair); border-radius: 12px; display: grid; font: inherit; gap: 1px 6px; grid-template-columns: 1fr auto; min-height: 56px; padding: 7px 9px; position: relative; text-align: left; }
+.wm-tile span { color: var(--muted); font-size: 10.5px; font-weight: 700; }
+.wm-tile b { font-size: 14px; font-variant-numeric: tabular-nums; grid-column: 1; letter-spacing: -.02em; }
+.wm-tile small { color: var(--muted); font-size: 10px; grid-column: 2; grid-row: 1; justify-self: end; }
+.wm-tile em { align-items: center; display: flex; font-style: normal; gap: 3px; grid-column: 2; grid-row: 2; justify-self: end; }
+.wm-tile.empty { background: color-mix(in srgb, var(--line) 30%, transparent); border-style: dashed; }
+.wm-tile.empty b { color: var(--line); }
+button.wm-tile { cursor: pointer; transition: transform .15s, box-shadow .15s, border-color .15s; }
+button.wm-tile:hover { box-shadow: 0 10px 22px -12px rgba(12, 21, 18, .45); transform: translateY(-2px); }
+.wm-tile.up { background: color-mix(in srgb, var(--green) calc(var(--k) * 100%), var(--card)); border-color: color-mix(in srgb, var(--green) 40%, transparent); }
+.wm-tile.down { background: color-mix(in srgb, var(--red) calc(var(--k) * 100%), var(--card)); border-color: color-mix(in srgb, var(--red) 40%, transparent); }
+.wm-tile.flat { background: color-mix(in srgb, var(--line) 50%, var(--card)); }
+.wm-tile.up b, .wm-tile.down b { color: var(--ink); }
+.wm-tile.up span, .wm-tile.down span, .wm-tile.up small, .wm-tile.down small { color: color-mix(in srgb, var(--ink) 70%, transparent); }
+.wm-tile.now { outline: 2px dashed color-mix(in srgb, var(--green) 60%, transparent); outline-offset: 2px; }
+.wm-tile.open { box-shadow: 0 0 0 3px var(--card), 0 0 0 5px var(--green); }
+.wm-done { align-items: center; background: var(--green); border-radius: 50%; color: #fff; display: inline-flex; font-size: 9px; font-style: normal; font-weight: 900; height: 15px; justify-content: center; width: 15px; }
+.wm-todo { background: #f59e0b; border: 2px solid var(--card); border-radius: 50%; box-shadow: 0 0 0 1px #f59e0b; display: inline-block; height: 8px; width: 8px; }
+.wm-focus { font-size: 11px; font-style: normal; }
+@media (max-width: 640px) {
+  .wm-row { grid-template-columns: 1fr; gap: 6px; }
+  .wm-month { display: flex; gap: 6px; align-items: baseline; }
+  .wm-tiles { gap: 5px; }
+  .wm-tile { min-height: 50px; padding: 6px 7px; }
+  .wm-tile b { font-size: 12px; }
+  .wm-tile small { display: none; }
+}
+.wm-tile b { white-space: nowrap; } @media (max-width: 640px) { .wm-tile b { font-size: 11.5px; letter-spacing: -.03em; } .wm-tiles { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+
+/* Chart viewer: zoom & pan */
+.wr-lb-stage { display: block !important; overflow: hidden; padding: 0 !important; position: relative; touch-action: none; user-select: none; margin: 0 12px; }
+.wr-lb-stage img { border-radius: 6px; left: 0; max-height: none !important; max-width: none !important; position: absolute; top: 0; transform-origin: 0 0; will-change: transform; }
+.wr-lb-stage { cursor: zoom-in; }
+.wr-lb-stage.can-pan { cursor: grab; }
+.wr-lb-stage.panning { cursor: grabbing; }
+.wr-lb-nav { z-index: 2; }
+.wr-zoom { align-items: center; background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .12); border-radius: 11px; display: flex; gap: 2px; padding: 3px; }
+.wr-zoom button { background: transparent; border: 0; border-radius: 8px; color: #dfeee7; cursor: pointer; font: inherit; font-size: 12.5px; font-weight: 700; min-width: 30px; padding: 5px 8px; }
+.wr-zoom button:hover { background: rgba(255, 255, 255, .1); }
+.wr-zoom button.on { background: rgba(16, 185, 129, .35); color: #fff; }
+.wr-zoom .wr-zoom-pct { color: #9fb7ad; font-variant-numeric: tabular-nums; min-width: 52px; }
+@media (max-width: 640px) { .wr-zoom [data-z="actual"], .wr-zoom [data-z="pct"] { display: none; } .wr-lb-stage { margin: 0 4px; } }
+.wr-lb-nav { background: rgba(8, 14, 12, .62) !important; border: 1px solid rgba(255, 255, 255, .18) !important; backdrop-filter: blur(4px); box-shadow: 0 6px 18px rgba(0, 0, 0, .35); } .wr-lb-nav:hover { background: rgba(16, 185, 129, .75) !important; }

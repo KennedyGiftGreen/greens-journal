@@ -633,6 +633,54 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
     if (w && head) head.innerHTML = headerInner(w);
   }
 
+  /* ---------- week map (calendar-style overview) ---------- */
+  function weekMapHtml(all) {
+    const traded = all.filter((w) => w.list.length);
+    if (!traded.length) return "";
+    const byWs = new Map(all.map((w) => [w.ws, w]));
+    const monthOf = (ws) => { const d = dateOf(addDays(ws, 3)); return { y: d.getFullYear(), m: d.getMonth() }; }; // a week belongs to the month of its Thursday
+    const first = monthOf(traded[traded.length - 1].ws);
+    const nowM = monthOf(thisWeek());
+    const max = Math.max(1, ...traded.map((w) => Math.abs(w.s.total)));
+    const rows = [];
+    for (let y = nowM.y, m = nowM.m; y > first.y || (y === first.y && m >= first.m); m--) {
+      if (m < 0) { m = 11; y--; continue; }
+      // every Monday whose week's Thursday is in this month
+      const firstDay = new Date(y, m, 1, 12);
+      let ws = weekStart(isoOf(firstDay));
+      if (monthOf(ws).m !== m) ws = addDays(ws, 7);
+      const tiles = [];
+      while (monthOf(ws).m === m && monthOf(ws).y === y) {
+        if (ws > thisWeek()) break;
+        tiles.push(ws);
+        ws = addDays(ws, 7);
+      }
+      const weeksIn = tiles.map((x) => byWs.get(x)).filter((w) => w && w.list.length);
+      const tot = weeksIn.reduce((a, w) => a + w.s.total, 0);
+      rows.push(`<div class="wm-row">
+        <div class="wm-month"><strong>${new Date(y, m, 1).toLocaleDateString("en-US", { month: "short" })}</strong><span>${y}</span>${weeksIn.length ? `<b class="${tot > 0.004 ? "up" : tot < -0.004 ? "down" : ""}">${esc(shortMoney(tot))}</b>` : ""}</div>
+        <div class="wm-tiles">${tiles.map((x) => {
+          const w = byWs.get(x);
+          const a = dateOf(x), e = dateOf(addDays(x, 6));
+          const range = `${a.getDate()}–${e.getMonth() !== a.getMonth() ? e.toLocaleDateString("en-US", { month: "short", day: "numeric" }) : e.getDate()}`;
+          if (!w || !w.list.length) return `<div class="wm-tile empty" title="${esc(weekLabel(x))} · no trades"><span>${esc(range)}</span><b>—</b></div>`;
+          const v = w.s.total;
+          const k = Math.min(1, Math.abs(v) / max);
+          const tone = v > 0.004 ? "up" : v < -0.004 ? "down" : "flat";
+          const done = isDone(x), fc = focusChecks[x];
+          const marks = `${done ? `<i class="wm-done" title="Reviewed">✓</i>` : `<i class="wm-todo" title="Needs review"></i>`}${fc === "yes" ? `<i class="wm-focus" title="Focus kept">🎯</i>` : ""}`;
+          return `<button type="button" class="wm-tile ${tone} ${x === thisWeek() ? "now" : ""} ${x === openWeek ? "open" : ""}" style="--k:${(0.18 + k * 0.62).toFixed(2)}" data-go-week="${x}" title="${esc(`${weekLabel(x)} · ${money(v)} · ${w.s.count} trade${w.s.count === 1 ? "" : "s"}${done ? " · reviewed" : " · needs review"}`)}">
+            <span>${esc(range)}</span><b>${esc(shortMoney(v))}</b><small>${w.s.count}T</small><em>${marks}</em></button>`;
+        }).join("")}</div>
+      </div>`);
+    }
+    return `<section class="wr-map" aria-label="Week map">
+      <div class="wm-head"><div><p>WEEK MAP</p><h3>Pick a week</h3></div>
+        <div class="wm-legend"><span><i class="lg up"></i>Up week</span><span><i class="lg down"></i>Down week</span><span><i class="lg empty"></i>No trades</span><span><i class="wm-done">✓</i>Reviewed</span><span><i class="wm-todo"></i>To review</span></div></div>
+      <div class="wm-rows">${rows.join("")}</div>
+    </section>`;
+  }
+
   function summaryHtml(all) {
     const withTrades = all.filter((w) => w.list.length && w.ws !== thisWeek());
     const reviewed = [...state.reviews.values()].filter((r) => r.worked || r.stop_doing || r.focus).length;
@@ -662,7 +710,8 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
           <div><strong>${fcStat.total ? `${Math.round(fcStat.rate)}%` : "—"}</strong><span>follow-through</span></div>
         </div>
       </section>
-      ${lastFocus ? `<div class="wr-focus-banner"><span>🎯 Your current focus</span><p>${esc(lastFocus.focus)}</p><small>From ${esc(weekLabel(lastFocus.week_start))}</small></div>` : ""}`;
+      ${lastFocus ? `<div class="wr-focus-banner"><span>🎯 Your current focus</span><p>${esc(lastFocus.focus)}</p><small>From ${esc(weekLabel(lastFocus.week_start))}</small></div>` : ""}
+      ${weekMapHtml(all)}`;
   }
   function refreshSummary() {
     const box = document.querySelector(".review-page .wr-top");
@@ -765,6 +814,17 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
     const t = e.target;
     if (t.closest("[data-recheck]")) { load(); return; }
     if (t.closest("[data-more]")) { showAll = !showAll; render(); return; }
+    const gw = t.closest("[data-go-week]");
+    if (gw) {
+      const target = gw.dataset.goWeek;
+      const all = weeks();
+      const visible = all.filter((w) => filter === "all" || (filter === "todo" ? w.list.length && !isDone(w.ws) : isDone(w.ws)));
+      if (!visible.some((w) => w.ws === target)) filter = "all";
+      const idx = (filter === "all" ? all : visible).findIndex((w) => w.ws === target);
+      if (idx >= 8) showAll = true;
+      openCard(target);
+      return;
+    }
     const go = t.closest("[data-go]");
     if (go) { openCard(go.dataset.go); return; }
     if (t.closest("[data-copy-sql]")) {
