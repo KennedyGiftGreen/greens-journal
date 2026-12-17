@@ -37,7 +37,8 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
 
   const client = () => window.greensJournalSupabase;
   let currentView = "";
-  let state = { status: "idle", trades: [], reviews: new Map(), error: "", userId: "" };
+  let state = { status: "idle", trades: [], reviews: new Map(), error: "", userId: "", charts: [] };
+  const signed = new Map(); // "bucket|path" -> { url, exp }
   let openWeek = null;
   let showAll = false;
   let filter = "all"; // all | todo | done
@@ -88,6 +89,7 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
       ]);
       if (tr.error) throw tr.error;
       state.trades = tr.data || [];
+      await loadCharts();
       if (rv.error) {
         if (missingTable(rv.error)) { state.status = "setup"; render(); return; }
         throw rv.error;
@@ -101,6 +103,114 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
     render();
   }
 
+  /* ---------- charts from trades and daily analyses ---------- */
+  async function loadCharts() {
+    try {
+      const [tc, ac, da] = await Promise.all([
+        client().from("trade_charts").select("id,trade_id,storage_path,file_name,created_at").limit(5000),
+        client().from("analysis_charts").select("id,analysis_id,storage_path,file_name,created_at").limit(5000),
+        client().from("daily_analyses").select("id,analysis_date,title,market_bias").limit(5000),
+      ]);
+      const tradeById = new Map(state.trades.map((t) => [String(t.id), t]));
+      const anById = new Map((da.data || []).map((a) => [String(a.id), a]));
+      const out = [];
+      (tc.data || []).forEach((c) => {
+        const t = tradeById.get(String(c.trade_id));
+        if (!t || !c.storage_path) return;
+        out.push({ key: `t${c.id}`, date: t.trade_date, bucket: "trade-charts", path: c.storage_path, kind: "Trade", label: `${t.symbol || "Trade"} ${money(net(t))}`, sub: [t.setup, t.session].filter(Boolean).join(" · "), file: c.file_name || "", tone: net(t) > 0 ? "up" : net(t) < 0 ? "down" : "", order: c.created_at || "" });
+      });
+      (ac.data || []).forEach((c) => {
+        const a = anById.get(String(c.analysis_id));
+        if (!a || !c.storage_path) return;
+        out.push({ key: `a${c.id}`, date: a.analysis_date, bucket: "analysis-charts", path: c.storage_path, kind: "Analysis", label: a.title || "Daily analysis", sub: a.market_bias ? `Bias: ${a.market_bias}` : "", file: c.file_name || "", tone: "", order: c.created_at || "" });
+      });
+      out.sort((x, y) => x.date.localeCompare(y.date) || x.kind.localeCompare(y.kind) || x.order.localeCompare(y.order));
+      state.charts = out;
+    } catch (e) {
+      console.warn("Weekly review charts:", e);
+      state.charts = [];
+    }
+  }
+  const chartsOf = (ws) => state.charts.filter((c) => c.date >= ws && c.date <= addDays(ws, 6));
+
+  async function hydrateImages(root = document) {
+    const imgs = [...root.querySelectorAll("img[data-path]:not([src])")];
+    if (!imgs.length) return;
+    const now = Date.now();
+    const need = new Map();
+    for (const img of imgs) {
+      const k = `${img.dataset.bucket}|${img.dataset.path}`;
+      const hit = signed.get(k);
+      if (hit && hit.exp > now) { img.src = hit.url; continue; }
+      if (!need.has(img.dataset.bucket)) need.set(img.dataset.bucket, new Set());
+      need.get(img.dataset.bucket).add(img.dataset.path);
+    }
+    for (const [bucket, paths] of need) {
+      const list = [...paths];
+      for (let i = 0; i < list.length; i += 100) {
+        const { data } = await client().storage.from(bucket).createSignedUrls(list.slice(i, i + 100), 3600);
+        (data || []).forEach((d) => { if (d.signedUrl) signed.set(`${bucket}|${d.path}`, { url: d.signedUrl, exp: now + 55 * 60000 }); });
+      }
+    }
+    for (const img of root.querySelectorAll("img[data-path]:not([src])")) {
+      const hit = signed.get(`${img.dataset.bucket}|${img.dataset.path}`);
+      if (hit) img.src = hit.url; else img.closest(".wr-shot")?.classList.add("missing");
+    }
+  }
+
+  function chartsHtml(ws) {
+    const list = chartsOf(ws);
+    if (!list.length) return "";
+    const byDay = new Map();
+    list.forEach((c, i) => { if (!byDay.has(c.date)) byDay.set(c.date, []); byDay.get(c.date).push({ ...c, i }); });
+    const nTrade = list.filter((c) => c.kind === "Trade").length, nAn = list.length - nTrade;
+    return `<div class="wr-charts">
+      <div class="wr-charts-head"><span class="wr-flags-label">Charts</span><small>${list.length} screenshot${list.length === 1 ? "" : "s"}${nTrade && nAn ? ` · ${nTrade} trade · ${nAn} analysis` : ""}</small></div>
+      <div class="wr-charts-days">${[...byDay.entries()].map(([d, cs]) => `<div class="wr-chart-day">
+          <span class="wr-chart-date">${esc(shortDate(d))}</span>
+          <div class="wr-shots">${cs.map((c) => `<button type="button" class="wr-shot" data-shot="${c.i}" title="${esc(`${c.kind}: ${c.label}`)}">
+              <img data-bucket="${esc(c.bucket)}" data-path="${esc(c.path)}" alt="${esc(`${c.kind} chart, ${shortDate(c.date)}`)}" loading="lazy" decoding="async">
+              <em class="${c.kind === "Trade" ? "k-trade" : "k-an"}">${c.kind}</em>
+            </button>`).join("")}</div>
+        </div>`).join("")}</div>
+    </div>`;
+  }
+
+  /* lightbox */
+  function openLightbox(ws, index) {
+    const list = chartsOf(ws);
+    if (!list.length) return;
+    let i = Math.max(0, Math.min(index, list.length - 1));
+    document.querySelector(".wr-lightbox")?.remove();
+    const box = document.createElement("div");
+    box.className = "wr-lightbox";
+    box.setAttribute("role", "dialog");
+    box.setAttribute("aria-modal", "true");
+    const show = async () => {
+      const c = list[i];
+      box.innerHTML = `<div class="wr-lb-top"><div><em class="${c.kind === "Trade" ? "k-trade" : "k-an"}">${c.kind}</em><strong>${esc(shortDate(c.date))} · <span class="${c.tone}">${esc(c.label)}</span></strong><small>${esc(c.sub)}${c.file ? ` · ${esc(c.file)}` : ""}</small></div>
+          <div class="wr-lb-actions"><span>${i + 1} / ${list.length}</span><a class="wr-lb-open" target="_blank" rel="noopener">Open full size ↗</a><button type="button" class="wr-lb-close" aria-label="Close">×</button></div></div>
+        <div class="wr-lb-stage">${list.length > 1 ? `<button type="button" class="wr-lb-nav prev" aria-label="Previous chart">‹</button>` : ""}<img data-bucket="${esc(c.bucket)}" data-path="${esc(c.path)}" alt="${esc(`${c.kind} chart`)}">${list.length > 1 ? `<button type="button" class="wr-lb-nav next" aria-label="Next chart">›</button>` : ""}</div>
+        <div class="wr-lb-strip">${list.map((x, j) => `<button type="button" data-j="${j}" class="${j === i ? "on" : ""}"><img data-bucket="${esc(x.bucket)}" data-path="${esc(x.path)}" alt=""></button>`).join("")}</div>`;
+      await hydrateImages(box);
+      const main = box.querySelector(".wr-lb-stage img");
+      box.querySelector(".wr-lb-open").href = main.src || "#";
+      box.querySelector(".wr-lb-strip .on")?.scrollIntoView({ block: "nearest", inline: "center" });
+    };
+    const go = (d) => { i = (i + d + list.length) % list.length; show(); };
+    const close = () => { box.remove(); document.removeEventListener("keydown", onKey); };
+    const onKey = (e) => { if (e.key === "Escape") close(); else if (e.key === "ArrowRight") go(1); else if (e.key === "ArrowLeft") go(-1); };
+    box.addEventListener("click", (e) => {
+      if (e.target.closest(".wr-lb-close") || e.target === box || e.target.classList.contains("wr-lb-stage")) close();
+      else if (e.target.closest(".wr-lb-nav.prev")) go(-1);
+      else if (e.target.closest(".wr-lb-nav.next")) go(1);
+      else { const j = e.target.closest("[data-j]"); if (j) { i = Number(j.dataset.j); show(); } }
+    });
+    document.addEventListener("keydown", onKey);
+    document.body.appendChild(box);
+    show();
+  }
+
   function weeks() {
     const map = new Map();
     for (const t of state.trades) {
@@ -108,7 +218,7 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
       if (!map.has(ws)) map.set(ws, []);
       map.get(ws).push(t);
     }
-    for (const ws of [thisWeek(), lastWeek(), ...state.reviews.keys()]) if (!map.has(ws)) map.set(ws, []);
+    for (const ws of [thisWeek(), lastWeek(), ...state.reviews.keys(), ...state.charts.map((c) => weekStart(c.date))]) if (!map.has(ws)) map.set(ws, []);
     return [...map.entries()].sort((a, b) => b[0].localeCompare(a[0])).map(([ws, list]) => ({ ws, list, s: statsOf(ws, list) }));
   }
 
@@ -273,14 +383,15 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
           <div><span>Green days</span><strong>${s.traded ? `${s.green}/${s.traded}` : "—"}</strong></div>
         </div>
       </div>
-      <div class="wr-flags-row"><span class="wr-flags-label">Discipline flags</span><div class="wr-flags">${flagChips(s)}</div>${s.count && !expanded ? `<button type="button" class="wr-link" data-open>Edit flags</button>` : ""}</div>`;
+      <div class="wr-flags-row"><span class="wr-flags-label">Discipline flags</span><div class="wr-flags">${flagChips(s)}</div>${s.count && !expanded ? `<button type="button" class="wr-link" data-open>Edit flags</button>` : ""}</div>
+      ${chartsHtml(w.ws)}`;
     if (!expanded) {
       const answers = r.worked || r.stop_doing || r.focus ? `<div class="wr-answers">
           ${r.worked ? `<div><span>What worked</span><p>${esc(r.worked)}</p></div>` : ""}
           ${r.stop_doing ? `<div><span>Stop doing</span><p>${esc(r.stop_doing)}</p></div>` : ""}
           ${r.focus ? `<div class="focus"><span>Focus for next week</span><p>${esc(r.focus)}</p></div>` : ""}
         </div>` : "";
-      return `<header class="wr-head" data-toggle>${headerInner(w)}</header>${summary}${answers}${s.count || answers ? `<button type="button" class="wr-start" data-open>${answers ? "Edit review" : w.ws === thisWeek() ? "Start this week's review" : "Write this week's review"} →</button>` : ""}`;
+      return `<header class="wr-head" data-toggle>${headerInner(w)}</header>${summary}${answers}${s.count || answers || chartsOf(w.ws).length ? `<button type="button" class="wr-start" data-open>${answers ? "Edit review" : w.ws === thisWeek() ? "Start this week's review" : "Write this week's review"} →</button>` : ""}`;
     }
     const sug = suggestions(s);
     const field = (name, label, icon, rows, ph) => `<label class="wr-q"><span>${icon} ${label}</span>
@@ -321,6 +432,7 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
     card.innerHTML = cardInner(w, open);
     if (keep) Object.entries(keep).forEach(([n, v]) => { const el = card.querySelector(`[name="${n}"]`); if (el && v !== undefined) el.value = v; });
     if (scroll) card.querySelector(".wr-trades").scrollTop = scroll;
+    hydrateImages(card);
     refreshSummary();
   }
   function refreshHeader(card, ws) {
@@ -426,6 +538,7 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
         ${filtered.length > 8 ? `<button type="button" class="wr-done wr-more" data-more>${showAll ? "Show fewer weeks" : `Show all ${filtered.length} weeks`}</button>` : ""}`;
     }
     page.innerHTML = `<header class="goals-topbar"><div><p>TRADING JOURNAL</p><h1>Weekly review</h1></div></header><div class="goals-content wr-content">${body}</div>`;
+    hydrateImages(page);
   }
 
   function openCard(ws) {
@@ -465,6 +578,8 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
     if (!card || card.classList.contains("wr-setup")) return;
     const ws = card.dataset.week;
 
+    const shot = t.closest("[data-shot]");
+    if (shot) { openLightbox(ws, Number(shot.dataset.shot)); return; }
     const sug = t.closest("[data-sug]");
     if (sug) {
       const ta = card.querySelector(`[name="${sug.dataset.sug}"]`);

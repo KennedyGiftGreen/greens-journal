@@ -519,3 +519,42 @@ html[data-theme="dark"] .wr-tags button[aria-pressed="true"] { color: #fbbf24; }
   .wr-tabs { flex: 1; }
   .wr-tabs button { flex: 1; justify-content: center; padding: 7px 8px; font-size: 11.5px; }
 }
+
+/* Weekly review: charts + lightbox */
+.wr-charts { border-top: 1px solid var(--p-hair); padding: 10px 20px 14px; }
+.wr-charts-head { align-items: baseline; display: flex; gap: 10px; margin-bottom: 8px; }
+.wr-charts-head small { color: var(--muted); font-size: 11px; }
+.wr-charts-days { display: flex; gap: 16px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: thin; }
+.wr-chart-day { flex: 0 0 auto; }
+.wr-chart-date { color: var(--muted); display: block; font-size: 10.5px; font-weight: 700; letter-spacing: .04em; margin-bottom: 5px; text-transform: uppercase; }
+.wr-shots { display: flex; gap: 8px; }
+.wr-shot { background: color-mix(in srgb, var(--line) 50%, var(--card)); border: 1px solid var(--p-hair); border-radius: 10px; cursor: zoom-in; height: 84px; overflow: hidden; padding: 0; position: relative; transition: transform .15s, box-shadow .15s, border-color .15s; width: 132px; }
+.wr-shot:hover { border-color: color-mix(in srgb, var(--green) 55%, transparent); box-shadow: 0 10px 22px -12px rgba(12, 21, 18, .5); transform: translateY(-2px); }
+.wr-shot img { display: block; height: 100%; object-fit: cover; object-position: center; width: 100%; }
+.wr-shot img:not([src]) { animation: wr-shimmer 1.2s ease-in-out infinite; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--card) 70%, transparent), transparent); background-size: 200% 100%; }
+@keyframes wr-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+.wr-shot.missing::after { color: var(--muted); content: "Unavailable"; font-size: 10px; inset: 0; position: absolute; display: grid; place-items: center; }
+.wr-shot em, .wr-lb-top em { border-radius: 5px; color: #fff; font-size: 8.5px; font-style: normal; font-weight: 800; letter-spacing: .06em; padding: 2px 5px; text-transform: uppercase; }
+.wr-shot em { bottom: 5px; left: 5px; position: absolute; }
+.k-trade { background: rgba(5, 150, 105, .92); }
+.k-an { background: rgba(124, 92, 246, .92); }
+.wr-lightbox { background: rgba(3, 7, 6, .92); backdrop-filter: blur(6px); display: grid; grid-template-rows: auto 1fr auto; inset: 0; position: fixed; z-index: 1300; color: #eef5f1; }
+.wr-lb-top { align-items: center; display: flex; gap: 14px; justify-content: space-between; padding: 14px 20px; }
+.wr-lb-top > div:first-child { align-items: baseline; display: flex; flex-wrap: wrap; gap: 4px 10px; min-width: 0; }
+.wr-lb-top strong { font-size: 15px; }
+.wr-lb-top strong .up { color: #4ade80; } .wr-lb-top strong .down { color: #fb8a9b; }
+.wr-lb-top small { color: #9fb7ad; font-size: 12px; }
+.wr-lb-actions { align-items: center; display: flex; gap: 12px; white-space: nowrap; }
+.wr-lb-actions span { color: #9fb7ad; font-size: 12px; font-variant-numeric: tabular-nums; }
+.wr-lb-open { color: #6ee7b7; font-size: 12.5px; font-weight: 700; text-decoration: none; }
+.wr-lb-close { background: rgba(255, 255, 255, .1); border: 0; border-radius: 50%; color: #fff; cursor: pointer; font-size: 20px; height: 36px; width: 36px; }
+.wr-lb-stage { align-items: center; display: flex; justify-content: center; min-height: 0; padding: 0 64px; position: relative; }
+.wr-lb-stage img { border-radius: 10px; box-shadow: 0 30px 80px rgba(0, 0, 0, .6); max-height: 100%; max-width: 100%; object-fit: contain; }
+.wr-lb-nav { background: rgba(255, 255, 255, .1); border: 0; border-radius: 50%; color: #fff; cursor: pointer; font-size: 26px; height: 46px; position: absolute; top: 50%; transform: translateY(-50%); width: 46px; }
+.wr-lb-nav:hover { background: rgba(16, 185, 129, .5); }
+.wr-lb-nav.prev { left: 12px; } .wr-lb-nav.next { right: 12px; }
+.wr-lb-strip { display: flex; gap: 8px; justify-content: center; overflow-x: auto; padding: 12px 20px 16px; }
+.wr-lb-strip button { background: #111; border: 2px solid transparent; border-radius: 8px; cursor: pointer; flex: 0 0 auto; height: 50px; opacity: .55; overflow: hidden; padding: 0; width: 80px; }
+.wr-lb-strip button.on { border-color: #10b981; opacity: 1; }
+.wr-lb-strip img { height: 100%; object-fit: cover; width: 100%; }
+@media (max-width: 640px) { .wr-shot { height: 70px; width: 108px; } .wr-lb-stage { padding: 0 8px; } .wr-lb-nav { height: 38px; width: 38px; } .wr-lb-top { flex-wrap: wrap; } }
