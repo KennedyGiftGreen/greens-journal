@@ -56,7 +56,9 @@
         <b class="${tone(x.g.p)}">${x.skipped ? esc(money(x.g.p)) : "Never skipped"}</b></li>`).join("")}</ul>`;
   }
 
+  function dropOrphans() { document.querySelectorAll(".gj-checklist-card").forEach((c) => { if (!c.parentElement?.matches(".analytics-grid")) c.remove(); }); }
   function render() {
+    dropOrphans();
     const grid = document.querySelector(".analytics-grid");
     let card = grid?.querySelector(":scope > .gj-checklist-card");
     if (!grid) return;
@@ -76,9 +78,8 @@
   let queued = false;
   new MutationObserver((muts) => {
     if (queued) return;
-    document.querySelectorAll(".gj-checklist-card").forEach((c) => { if (!c.parentElement?.matches(".analytics-grid")) c.remove(); });
     if (muts.every((m) => m.target.closest?.(".gj-checklist-card"))) return;
     queued = true;
-    requestAnimationFrame(() => { queued = false; if (document.querySelector(".analytics-grid")) { load(); render(); } });
-  }).observe(document.documentElement, { childList: true, subtree: true });
+    requestAnimationFrame(() => { queued = false; dropOrphans(); if (document.querySelector(".analytics-grid")) { load(); render(); } });
+  }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
 })();

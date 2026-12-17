@@ -339,7 +339,9 @@
     hit.addEventListener("pointerleave", leave);
   }
 
+  function dropOrphans() { document.querySelectorAll(".gj-equity-card").forEach((c) => { if (!c.parentElement?.matches(".analytics-grid")) c.remove(); }); }
   function render() {
+    dropOrphans();
     const old = document.querySelector(".analytics-grid > .compounded-card");
     let card = document.querySelector(".analytics-grid > .gj-equity-card");
     if (!old || !data || !data.rows.length) { card?.remove(); old?.classList.remove("gj-hidden"); return; }
@@ -370,7 +372,7 @@
   let queued = false;
   function sync() {
     // React can reuse the Analytics grid element for another page; drop a card left behind there.
-    document.querySelectorAll(".gj-equity-card").forEach((c) => { if (!c.parentElement?.matches(".analytics-grid")) c.remove(); });
+    dropOrphans();
     const open = !!document.querySelector(".trade-modal, .capital-modal, [role=dialog]");
     if (modalOpen && !open) setTimeout(() => load(true), 700);
     modalOpen = open;
@@ -380,7 +382,7 @@
     if (queued) return;
     queued = true;
     requestAnimationFrame(() => { queued = false; sync(); });
-  }).observe(document.documentElement, { childList: true, subtree: true });
+  }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
   window.addEventListener("gj:trades-changed", () => load(true));
   document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
   sync();
