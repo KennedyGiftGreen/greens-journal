@@ -47,6 +47,7 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
   const ALLOWED = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
   const MAX_SIZE = 8 * 1024 * 1024;
   let openWeek = null;
+  let pendingScroll = ""; // week to scroll to once the list has loaded
   let showAll = false;
   let filter = "all"; // all | todo | done
   const tagsOpen = new Set();
@@ -788,6 +789,10 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
     }
     page.innerHTML = `<header class="goals-topbar"><div><p>TRADING JOURNAL</p><h1>Weekly review</h1></div></header><div class="goals-content wr-content">${body}</div>`;
     hydrateImages(page);
+    if (pendingScroll && state.status === "ready") {
+      const ws = pendingScroll; pendingScroll = "";
+      requestAnimationFrame(() => document.querySelector(`.wr-card[data-week="${ws}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" }));
+    }
   }
 
   function openCard(ws) {
@@ -937,7 +942,11 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
     render();
     load();
   }
-  window.greensJournalOpenWeeklyReview = show;
+  // Other pages (Monthly report) can open a specific week: greensJournalOpenWeeklyReview("2026-12-14")
+  window.greensJournalOpenWeeklyReview = (ws) => {
+    if (typeof ws === "string" && ws) { openWeek = ws; pendingScroll = ws; }
+    show();
+  };
   function installNavigation() {
     const nav = document.querySelector('.sidebar nav[aria-label="Dashboard navigation"]');
     if (!nav) return;
