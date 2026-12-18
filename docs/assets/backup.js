@@ -25,6 +25,8 @@
     { name: "weekly_reviews", label: "Weekly reviews", optional: true },
     { name: "trade_checklists", label: "Checklist ticks", optional: true },
     { name: "trading_plans", label: "Trading plan", optional: true },
+    { name: "net_worth_accounts", label: "Net worth accounts", optional: true },
+    { name: "net_worth_values", label: "Net worth values", optional: true },
   ];
 
   const client = () => window.greensJournalSupabase;
