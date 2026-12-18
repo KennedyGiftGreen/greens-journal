@@ -330,7 +330,7 @@
           ${kpi("Best day", s.best && s.best.net > 0 ? esc(money(s.best.net)) : "—", "up", s.best && s.best.net > 0 ? esc(dayLabel(s.best.date)) : "No green day")}
           ${kpi("Worst day", s.worst && s.worst.net < 0 ? esc(money(s.worst.net)) : "—", "down", s.worst && s.worst.net < 0 ? esc(dayLabel(s.worst.date)) : "No red day")}
           ${(() => { const perDay = s.days.length ? s.count / s.days.length : 0; const top = s.days.reduce((b, d) => (!b || d.count > b.count ? d : b), null); const maxT = Number(state.limits?.maxTrades) || 0; const over = maxT ? s.days.filter((d) => d.count > maxT).length : 0;
-            return kpi("Trades per day", perDay.toFixed(1), over ? "down" : "", top ? `Most: ${top.count} on ${esc(dateOf(top.date).toLocaleDateString("en-US", { month: "short", day: "numeric" }))}${over ? ` · ${over} day${over === 1 ? "" : "s"} over your ${maxT}` : ""}` : "—", pv && pv.days.length ? deltaHtml(perDay, pv.count / pv.days.length, (v) => v.toFixed(1), null) : ""); })()}
+            return kpi("Trades per day", perDay.toFixed(1), over ? "down" : "", top ? `Most: ${top.count} on ${esc(dateOf(top.date).toLocaleDateString("en-US", { month: "short", day: "numeric" }))}${over ? ` · ${over} day${over === 1 ? "" : "s"} over your ${maxT}` : ""}` : "—", pv && pv.days.length ? deltaHtml(Math.round(perDay * 10) / 10, Math.round((pv.count / pv.days.length) * 10) / 10, (v) => v.toFixed(1), null) : ""); })()}
           ${kpi("Max drawdown", s.maxDD > 0.004 ? esc(money(-s.maxDD)) : "$0.00", s.maxDD > 0.004 ? "down" : "", `Longest streaks: ${s.winStreak}W · ${s.lossStreak}L`)}
         </section>
 
