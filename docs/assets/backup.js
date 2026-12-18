@@ -24,6 +24,7 @@
     { name: "analysis_charts", label: "Analysis screenshots", bucket: "analysis-charts" },
     { name: "weekly_reviews", label: "Weekly reviews", optional: true },
     { name: "trade_checklists", label: "Checklist ticks", optional: true },
+    { name: "trading_plans", label: "Trading plan", optional: true },
   ];
 
   const client = () => window.greensJournalSupabase;
@@ -346,6 +347,7 @@
         rows = rows.map((r) => {
           const row = { ...r };
           if ("user_id" in row) row.user_id = userId;
+          if (t.name === "trading_plans") row.id = userId; // one plan per account: an existing plan is kept
           if (t.bucket && row.storage_path) row.storage_path = fixPath(row.storage_path);
           return row;
         });
