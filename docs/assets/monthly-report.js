@@ -143,6 +143,7 @@
     const d = cur - prev;
     if (Math.abs(d) < 0.005) return `<em class="mr-delta">same</em>`;
     const good = betterHigh ? d > 0 : d < 0;
+    if (betterHigh === null) return `<em class="mr-delta" title="Compared with the previous month you traded">${d > 0 ? "▲" : "▼"} ${esc(fmt(Math.abs(d)))}</em>`;
     return `<em class="mr-delta ${good ? "good" : "bad"}">${d > 0 ? "▲" : "▼"} ${esc(fmt(Math.abs(d)))}</em>`;
   }
 
@@ -320,13 +321,16 @@
         </section>
 
         <section class="mr-kpis">
-          ${kpi("Win rate", pct(s.winRate), "", `${s.wins}W · ${s.losses}L`, pv ? deltaHtml(s.winRate, pv.winRate, (v) => `${v.toFixed(0)} pts`) : "")}
+          ${kpi("Trades", String(s.count), "", `${s.wins}W · ${s.losses}L${s.count - s.wins - s.losses ? ` · ${s.count - s.wins - s.losses} BE` : ""}`, pv ? deltaHtml(s.count, pv.count, (v) => `${v}`, null) : "")}
+          ${kpi("Win rate", pct(s.winRate), "", `${s.wins} of ${s.count} trade${s.count === 1 ? "" : "s"} won`, pv ? deltaHtml(s.winRate, pv.winRate, (v) => `${v.toFixed(0)} pts`) : "")}
           ${kpi("Profit factor", s.pf === null ? (s.wins ? "∞" : "0.00") : s.pf.toFixed(2), s.pf !== null && s.pf >= 1 ? "up" : s.pf !== null ? "down" : "", "Won ÷ lost", pv && s.pf !== null && pv.pf !== null ? deltaHtml(s.pf, pv.pf, (v) => v.toFixed(2)) : "")}
           ${kpi("Avg win vs loss", ratio(s) === null ? "—" : `${ratio(s).toFixed(2)} : 1`, ratio(s) === null ? "" : ratio(s) >= 1 ? "up" : "down", `${esc(money(s.avgW, false))} vs ${esc(money(-s.avgL))}`)}
           ${kpi("Per trade", esc(money(s.expectancy)), tone(s.expectancy), "Average result", pv ? deltaHtml(s.expectancy, pv.expectancy, (v) => money(v, false)) : "")}
           ${kpi("Green days", `${s.green}/${s.days.length}`, s.green >= s.red ? "up" : "down", `${s.red} red day${s.red === 1 ? "" : "s"}`)}
           ${kpi("Best day", s.best && s.best.net > 0 ? esc(money(s.best.net)) : "—", "up", s.best && s.best.net > 0 ? esc(dayLabel(s.best.date)) : "No green day")}
           ${kpi("Worst day", s.worst && s.worst.net < 0 ? esc(money(s.worst.net)) : "—", "down", s.worst && s.worst.net < 0 ? esc(dayLabel(s.worst.date)) : "No red day")}
+          ${(() => { const perDay = s.days.length ? s.count / s.days.length : 0; const top = s.days.reduce((b, d) => (!b || d.count > b.count ? d : b), null); const maxT = Number(state.limits?.maxTrades) || 0; const over = maxT ? s.days.filter((d) => d.count > maxT).length : 0;
+            return kpi("Trades per day", perDay.toFixed(1), over ? "down" : "", top ? `Most: ${top.count} on ${esc(dateOf(top.date).toLocaleDateString("en-US", { month: "short", day: "numeric" }))}${over ? ` · ${over} day${over === 1 ? "" : "s"} over your ${maxT}` : ""}` : "—", pv && pv.days.length ? deltaHtml(perDay, pv.count / pv.days.length, (v) => v.toFixed(1), null) : ""); })()}
           ${kpi("Max drawdown", s.maxDD > 0.004 ? esc(money(-s.maxDD)) : "$0.00", s.maxDD > 0.004 ? "down" : "", `Longest streaks: ${s.winStreak}W · ${s.lossStreak}L`)}
         </section>
 
