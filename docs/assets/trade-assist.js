@@ -46,6 +46,7 @@ grant select, insert, update, delete on public.trade_checklists to authenticated
   let editingId = null;
   let formState = null;
   let pending = null;
+  let lessonReady = null; // trades.lesson column exists?
 
   /* ---------- settings ---------- */
   async function loadSettings() {
@@ -58,6 +59,12 @@ grant select, insert, update, delete on public.trade_checklists to authenticated
   async function saveSettings() {
     const { error } = await client().auth.updateUser({ data: { gj_checklist: settings.checklist } });
     if (error) throw error;
+  }
+  async function checkLesson() {
+    if (lessonReady !== null) return lessonReady;
+    const { error } = await client().from("trades").select("lesson").limit(1);
+    lessonReady = !error;
+    return lessonReady;
   }
   async function checkTable() {
     if (tableReady !== null) return tableReady;
@@ -100,7 +107,7 @@ grant select, insert, update, delete on public.trade_checklists to authenticated
       </div>`;
   }
   function refresh() {
-    const p = modal()?.querySelector(".ta-panel");
+    const p = modal()?.querySelector(".ta-panel .ta-inner");
     if (p && formState) p.innerHTML = panelHtml();
   }
   function mountPanel() {
@@ -110,11 +117,28 @@ grant select, insert, update, delete on public.trade_checklists to authenticated
     if (m.querySelector(".ta-panel")) return;
     const review = [...m.querySelectorAll(".form-section")].find((s) => /review/i.test(s.querySelector("h3")?.textContent || ""));
     if (!review) return;
-    formState = { checks: {}, touched: false, isNew: isNew(), editingId: isNew() ? null : editingId, loaded: false };
+    formState = { checks: {}, touched: false, isNew: isNew(), editingId: isNew() ? null : editingId, loaded: false, lesson: "", lessonStart: "" };
     const panel = document.createElement("div");
     panel.className = "form-section ta-panel";
+    panel.innerHTML = `<div class="ta-inner"></div>${lessonReady ? `<label class="ta-lesson"><span class="ta-lesson-head"><b>💡 What would I do differently?</b><small>Most useful on losing trades. Your lessons are collected in Reports.</small></span><textarea rows="2" data-ta-lesson placeholder="e.g. Entered before the FVG retrace. Wait for the candle to close inside the gap."></textarea></label>` : ""}`;
     review.parentNode.insertBefore(panel, review);
     refresh();
+    markLoss();
+    if (formState.editingId && lessonReady) {
+      const id = formState.editingId;
+      client().from("trades").select("lesson").eq("id", id).maybeSingle().then(({ data }) => {
+        const ta = panel.querySelector("[data-ta-lesson]");
+        if (!data || !ta || !formState || formState.editingId !== id || ta.value) return;
+        ta.value = data.lesson || "";
+        formState.lesson = formState.lessonStart = ta.value;
+        grow(ta);
+      });
+    }
+    panel.addEventListener("input", (e) => {
+      if (!e.target.matches("[data-ta-lesson]") || !formState) return;
+      formState.lesson = e.target.value;
+      grow(e.target);
+    });
     if (formState.editingId && tableReady) {
       const id = formState.editingId;
       client().from(TABLE).select("checks").eq("trade_id", id).maybeSingle().then(({ data }) => {
@@ -146,6 +170,15 @@ grant select, insert, update, delete on public.trade_checklists to authenticated
       }
     });
   }
+  function grow(el) { el.style.height = "auto"; el.style.height = `${Math.max(56, el.scrollHeight + 2)}px`; }
+  function markLoss() {
+    const box = modal()?.querySelector(".ta-lesson");
+    if (!box) return;
+    const v = num(field("Gross P")?.value);
+    box.classList.toggle("loss", v !== null && v < 0);
+  }
+  document.addEventListener("input", (e) => { if (e.target.closest?.(".trade-modal")) markLoss(); }, true);
+  document.addEventListener("click", (e) => { if (e.target.closest?.(".trade-modal")) setTimeout(markLoss, 0); }, true);
   function applyChecklist() {
     const rules = settings.checklist.rules;
     setRulesFollowed(rules.length > 0 && rules.every((r) => formState.checks[r]));
@@ -165,6 +198,8 @@ grant select, insert, update, delete on public.trade_checklists to authenticated
       date: field("Date")?.value,
       pnl: num(field("Gross P")?.value),
       at: Date.now(),
+      lesson: (formState.lesson || "").trim(),
+      lessonChanged: lessonReady && (formState.lesson || "").trim() !== (formState.lessonStart || "").trim(),
     };
   }, true);
 
@@ -176,7 +211,9 @@ grant select, insert, update, delete on public.trade_checklists to authenticated
   async function finishPending() {
     const p = pending;
     pending = null;
-    if (!p || !p.touched || !(await checkTable())) return;
+    if (!p) return;
+    const saveTicks = p.touched && (await checkTable());
+    if (!saveTicks && !p.lessonChanged) return;
     let id = p.editingId;
     if (p.isNew) {
       const { data } = await client().from("trades").select("id,trade_date,symbol,pnl,created_at").eq("trade_date", p.date).order("id", { ascending: false }).limit(5);
@@ -184,6 +221,12 @@ grant select, insert, update, delete on public.trade_checklists to authenticated
       id = hit?.id;
     }
     if (!id) return;
+    if (p.lessonChanged) {
+      const { error } = await client().from("trades").update({ lesson: p.lesson || null }).eq("id", id);
+      if (error) console.warn("Lesson save:", error);
+      else window.dispatchEvent(new CustomEvent("gj:lessons-changed"));
+    }
+    if (!saveTicks) return;
     const checks = Object.fromEntries(p.rules.map((r) => [r, !!p.checks[r]]));
     const { error } = await client().from(TABLE).upsert({ trade_id: id, checks, updated_at: new Date().toISOString() }, { onConflict: "trade_id" });
     if (error) console.warn("Checklist save:", error);
@@ -268,7 +311,7 @@ grant select, insert, update, delete on public.trade_checklists to authenticated
   let wasOpen = false, queued = false;
   async function sync() {
     const open = !!modal();
-    if (open && !wasOpen) { await Promise.all([loadSettings(), checkTable().catch(() => false)]); }
+    if (open && !wasOpen) { await Promise.all([loadSettings(), checkTable().catch(() => false), checkLesson().catch(() => false)]); }
     if (open) mountPanel();
     if (!open && wasOpen) {
       formState = null;

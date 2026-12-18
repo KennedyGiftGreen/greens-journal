@@ -88,7 +88,8 @@ grant select, insert, update, delete on public.trading_plans to authenticated;`;
       }
       const row = pl.data?.[0];
       if (!state.plan || !saveTimer) {
-        state.plan = row ? fill(row.content) : template(state.trades);
+        // a row can exist with only year-in-review notes: then start from the draft built from your trades
+        state.plan = row ? fill(row.content?.setups ? row.content : { ...template(state.trades), ...(row.content || {}) }) : template(state.trades);
         state.saved = !!row;
         state.updatedAt = row?.updated_at || "";
       }
@@ -357,6 +358,8 @@ grant select, insert, update, delete on public.trading_plans to authenticated;`;
     if (currentView === VIEW) nav.querySelector(".plan-nav-button")?.classList.add("active");
   }
   window.addEventListener("beforeunload", () => { if (saveTimer) save(); });
+  // year-in-review notes live in the same row: keep them when the plan saves
+  window.addEventListener("gj:plan-years", (e) => { if (state.plan) state.plan.years = e.detail; });
   window.addEventListener("gj:trades-changed", () => { if (currentView === VIEW) { state.status = "ready"; load(); } });
 
   let queued = false, hadModal = false;
