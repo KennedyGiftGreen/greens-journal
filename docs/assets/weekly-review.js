@@ -644,7 +644,7 @@ grant select, insert, update, delete on public.weekly_reviews to authenticated;`
     const max = Math.max(1, ...traded.map((w) => Math.abs(w.s.total)));
     const rows = [];
     for (let y = nowM.y, m = nowM.m; y > first.y || (y === first.y && m >= first.m); m--) {
-      if (m < 0) { m = 11; y--; continue; }
+      if (m < 0) { m = 12; y--; continue; } // 12 because the loop's m-- runs next, landing on December
       // every Monday whose week's Thursday is in this month
       const firstDay = new Date(y, m, 1, 12);
       let ws = weekStart(isoOf(firstDay));
