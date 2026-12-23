@@ -44,6 +44,7 @@
     }
   }
 
+  window.addEventListener("gj:balance-changed", () => { if (stats) render(); });
   function compute(trades, snapshot) {
     const net = (t) => (Number(t.pnl) || 0) - (Number(t.fees) || 0);
     const days = new Map();
@@ -120,8 +121,12 @@
       <div class="pulse-grid">
         <div class="pulse-item pulse-hero">
           <span>Account balance</span>
-          <strong>${s.balance === null ? "—" : esc(money(s.balance, false))}</strong>
-          <small>${s.balanceDate ? `As of ${esc(shortDate(s.balanceDate))}` : "Add a balance snapshot in Capital"}</small>
+          ${(() => {
+            const b = window.greensJournalBalance?.get?.();
+            if (!b) return `<strong>${s.balance === null ? "—" : esc(money(s.balance, false))}</strong><small>${s.balanceDate ? `As of ${esc(shortDate(s.balanceDate))}` : "Add a balance snapshot in Capital"}</small>`;
+            const ok = b.snap && Math.abs(b.snap.balance - b.live) < 0.005;
+            return `<strong>${esc(money(b.live, false))}</strong><small class="${ok ? "pulse-ok" : "pulse-warn"}">${ok ? `✓ Confirmed with broker ${esc(shortDate(b.snap.date))}` : b.snap ? `Live · last confirmed ${esc(shortDate(b.snap.date))}` : "Live · not confirmed yet"}</small>`;
+          })()}
         </div>
         <div class="pulse-item">
           <span>All-time P&amp;L</span>
